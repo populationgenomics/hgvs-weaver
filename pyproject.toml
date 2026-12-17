@@ -154,7 +154,7 @@ exclude = ["**/__pycache__", ".venv"]
 typeCheckingMode = "standard"
 
 [tool.cibuildwheel]
-build = "cp311-* cp312-* cp313-*"
+build = "cp311-* cp312-* cp313-* cp314-* cp315-*"
 skip = "*-musllinux*"
 # maturin invokes cargo inside cibuildwheel, so --locked has to reach it
 # through the build environment; without it the wheel is built from a freshly
