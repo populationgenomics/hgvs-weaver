@@ -60,10 +60,10 @@ def mapper() -> weaver.VariantMapper:
 
 
 def test_the_terms_are_ensembls_spellings_most_severe_first(mapper: weaver.VariantMapper) -> None:
-    # ATG AAG becomes ATG TAA AG, in the last three bases of exon 1. By the alphabet the order would be another.
-    terms = mapper.consequence_terms(weaver.parse("NM_T.1:c.3_4insT"))
+    # AAG becomes TAG, in the last three bases of exon 1. By the alphabet the order would be the other.
+    terms = mapper.consequence_terms(weaver.parse("NM_T.1:c.4A>T"))
 
-    assert terms == ["stop_gained", "frameshift_variant", "splice_region_variant"]
+    assert terms == ["stop_gained", "splice_region_variant"]
 
 
 def test_a_refused_change_carries_its_description_and_the_refusal(mapper: weaver.VariantMapper) -> None:

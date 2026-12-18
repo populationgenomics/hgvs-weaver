@@ -22,7 +22,7 @@ use crate::mapper::{has_intronic_offset, ReadAs};
 use crate::protein::{CodingChange, Reading};
 use crate::reference::Reference;
 use crate::structs::{
-    BaseOffsetInterval, BaseOffsetPosition, GenomicPos, TranscriptVariant, Variant,
+    BaseOffsetInterval, BaseOffsetPosition, GenomicPos, TranscriptPos, TranscriptVariant, Variant,
 };
 use crate::transcript_mapper::TranscriptMapper;
 use crate::VariantMapper;
@@ -104,6 +104,11 @@ impl fmt::Display for ConsequenceTerm {
 /// thirteen bases or fewer for an artefact of the placement.
 const SHORT_INTRON: i64 = 13;
 
+/// The human mitochondrial genome's RefSeq records, without their versions:
+/// the revised Cambridge sequence of GRCh38 and GRCh37, and the sequence
+/// hg19 carries.
+const MITOCHONDRIAL_GENOMES: [&str; 2] = ["NC_012920", "NC_001807"];
+
 /// The most bases a change is shifted through, or copied, to find where it
 /// could equally be written.
 const MAX_SHIFT: usize = 100_000;
@@ -170,6 +175,9 @@ refusals! {
     /// The terms depend on where the coding sequence ends, and the last codon
     /// the transcript model declares is not a stop codon.
     NoStopCodon,
+    /// The transcript is placed on the mitochondrial genome, whose genetic
+    /// code the protein reading does not use.
+    MitochondrialTranscript,
     /// The change lies more than 5,000 bases from the transcript.
     BeyondFlank,
     /// The description is a cis allele; its members are read one at a time.
@@ -216,6 +224,10 @@ impl fmt::Display for Refusal {
             Refusal::NoStopCodon => {
                 "has terms that depend on where the coding sequence ends, and it is not declared \
                  to end at a stop codon"
+            }
+            Refusal::MitochondrialTranscript => {
+                "is on a transcript of the mitochondrial genome, whose genetic code its protein \
+                 consequence is not read by"
             }
             Refusal::BeyondFlank => "lies more than 5,000 bases from the transcript",
             Refusal::CisAllele => "is a cis allele, whose members are read one at a time",
@@ -390,6 +402,9 @@ struct Line<'m, 's, 'a> {
     am: &'m TranscriptMapper,
     layout: &'m Layout,
     record: &'m str,
+    /// The first and last transcript index of the coding sequence, where the
+    /// transcript has one.
+    cds: Option<(usize, usize)>,
     genome: Reference<'s, 'a>,
 }
 
@@ -832,6 +847,10 @@ impl VariantMapper<'_> {
             description: described(),
             refusal,
         };
+        let genome = &am.transcript.placed()?.reference_accession;
+        if MITOCHONDRIAL_GENOMES.contains(&genome.split('.').next().unwrap_or(genome)) {
+            return Err(refuse(Refusal::MitochondrialTranscript));
+        }
         // A position numbered from a codon the record lacks is nowhere.
         if std::iter::once(&pos.start)
             .chain(&pos.end)
@@ -844,14 +863,34 @@ impl VariantMapper<'_> {
             .refs
             .reference(v.ac(), IdentifierType::TranscriptAccession)
             .whole()?;
+        let index = |declared: Option<TranscriptPos>| declared.map(|at| usize::try_from(at.0));
+        let cds = match (
+            index(am.transcript.cds_start_index),
+            index(am.transcript.cds_end_index),
+        ) {
+            (None, None) => None,
+            (Some(Ok(start)), Some(Ok(end))) if start <= end && end < record.len() => {
+                Some((start, end))
+            }
+            _ => {
+                return Err(HgvsError::ValidationError(format!(
+                    "{}: its CDS, transcript indices {:?} to {:?}, does not lie in its record of \
+                     {} bases",
+                    am.transcript.ac,
+                    am.transcript.cds_start_index.map(|at| at.0),
+                    am.transcript.cds_end_index.map(|at| at.0),
+                    record.len()
+                )))
+            }
+        };
         let line = Line {
             am: &am,
             layout: &layout,
             record: &record,
-            genome: self.refs.reference(
-                &am.transcript.placed()?.reference_accession,
-                IdentifierType::GenomicAccession,
-            ),
+            cds,
+            genome: self
+                .refs
+                .reference(genome, IdentifierType::GenomicAccession),
         };
         let unstated = |unstated| match unstated {
             Unstated::Refused(refusal) => refuse(refusal),
@@ -1020,7 +1059,7 @@ impl VariantMapper<'_> {
                 } else {
                     intron_terms(extents, first, last)
                 };
-                if line.am.transcript.cds_start_index.is_none() {
+                if line.cds.is_none() {
                     terms.insert(NonCodingTranscriptVariant);
                 }
                 Ok(terms)
@@ -1099,27 +1138,11 @@ impl VariantMapper<'_> {
         if starts || ends {
             terms.insert(SpliceRegionVariant);
         }
-        let (Some(cds_start), Some(cds_end)) =
-            (transcript.cds_start_index, transcript.cds_end_index)
-        else {
+        let Some((cds_start, cds_end)) = line.cds else {
             terms.insert(NonCodingTranscriptExonVariant);
             return Ok(terms);
         };
         let record = line.record;
-        let (cds_start, cds_end) = match (usize::try_from(cds_start.0), usize::try_from(cds_end.0))
-        {
-            (Ok(start), Ok(end)) if start <= end && end < record.len() => (start, end),
-            _ => {
-                return Err(HgvsError::ValidationError(format!(
-                "{}: its CDS, transcript indices {} to {}, does not lie in its record of {} bases",
-                transcript.ac,
-                cds_start.0,
-                cds_end.0,
-                record.len()
-            ))
-                .into())
-            }
-        };
 
         let ends_at_a_stop = (cds_end + 1 - cds_start).is_multiple_of(3)
             && [&b"TAA"[..], b"TAG", b"TGA"]

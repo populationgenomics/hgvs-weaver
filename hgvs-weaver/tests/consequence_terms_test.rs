@@ -155,6 +155,8 @@ fn provider() -> Provider {
     let on_plus = |ac: &str, cds: Option<(i32, i32)>, exons: Vec<ExonData>| {
         transcript(ac, "NC_000099.1", Strand::Plus, cds, exons)
     };
+    let mut half_declared = on_plus("NM_HALF.1", cds, plus_exons());
+    half_declared.cds_end_index = None;
     real.sequence("NC_PLACEHOLDER.1", "")
         .transcript(one_exon("NM_020451.2", (55, 1827), sepn1))
         .sequence("NC_000099.1", &plus_genome())
@@ -244,6 +246,17 @@ fn provider() -> Provider {
         .transcript(one_exon("NM_BADEND.1", (0, 15), 15))
         .sequence("NM_BADORD.1", "ATGAAACTGGCCTAA")
         .transcript(one_exon("NM_BADORD.1", (9, 3), 15))
+        .sequence("NM_HALF.1", RECORD)
+        .transcript(half_declared)
+        .sequence("NC_012920.1", &plus_genome())
+        .sequence("NM_MT.1", RECORD)
+        .transcript(transcript(
+            "NM_MT.1",
+            "NC_012920.1",
+            Strand::Plus,
+            cds,
+            plus_exons(),
+        ))
 }
 
 /// The terms of `description`, or the refusal's name, or `error: ` and the
@@ -645,6 +658,10 @@ is_refused! {
         "NM_GI.1:c.14_18insA" => AlignmentGap;
     a_base_beside_an_exon_border_on_the_genome_and_not_on_the_record:
         "NM_LI.1:c.11T>C" => AlignmentGap;
+    a_coding_change_on_a_transcript_of_the_mitochondrial_genome:
+        "NM_MT.1:c.14A>G" => MitochondrialTranscript;
+    an_intron_change_on_a_transcript_of_the_mitochondrial_genome:
+        "NM_MT.1:c.7+1G>A" => MitochondrialTranscript;
     a_coding_change_where_the_reference_reads_through_a_stop_that_is_not_tga:
         "NM_RT.1:c.4A>G" => ReadThroughStop;
     a_coding_change_on_a_cds_open_at_an_end:
@@ -748,6 +765,10 @@ is_a_validation_error! {
         "NM_BADEND.1:c.5A>C" => "does not lie in its record";
     a_cds_declared_to_end_before_it_starts:
         "NM_BADORD.1:c.1G>A" => "does not lie in its record";
+    a_cds_declared_with_a_start_and_no_end:
+        "NM_HALF.1:c.4A>G" => "does not lie in its record";
+    an_intron_of_a_transcript_whose_cds_is_declared_with_a_start_and_no_end:
+        "NM_HALF.1:c.7+1G>A" => "does not lie in its record";
 }
 
 #[test]
