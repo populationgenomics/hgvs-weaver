@@ -125,6 +125,12 @@ class TranscriptData(_TranscriptRecord, total=False):
     with UnsupportedOperationError whatever needs the genome, a projection, an
     intronic position or a genomic form. With no genome to answer to, a change
     on it is normalised across where its exon junctions would be.
+
+    A model whose parts disagree is refused with ValidationError: a CDS with one
+    end, or one that ends before it starts; a placement with no exon; an exon
+    whose reference_end is before its reference_start, whose alt_strand is not
+    strand, that shares a genome base with another, or whose transcript indices
+    are not the ones its cigar and the exons before it give.
     """
 
     cds_start_open: bool

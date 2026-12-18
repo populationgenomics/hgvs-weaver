@@ -268,6 +268,7 @@ Variation Representation Specification 2.0.1.
 | [A number too large to hold is refused when parsed](#a-number-too-large-to-hold-is-refused-when-parsed)                                                                                 |                                     –                                      |          –           |                 –                  |          –          |
 | [A range past the end of a sequence returns the bases that exist](#a-range-past-the-end-of-a-sequence-returns-the-bases-that-exist)                                                     |                                     –                                      |          –           |                 –                  |          –          |
 | [Interval methods are half-open and 0-based](#interval-methods-are-half-open-and-0-based)                                                                                               |                       🟢 agrees; silent on intervals                       |          –           |                 –                  |          –          |
+| [A transcript model that contradicts itself is refused](#a-transcript-model-that-contradicts-itself-is-refused)                                                                         |                                     –                                      |          –           |                 –                  |          –          |
 | [A mapper keeps its cache](#a-mapper-keeps-its-cache)                                                                                                                                   |                                     –                                      |          –           |                 –                  |          –          |
 | [Refget is its own seam](#refget-is-its-own-seam)                                                                                                                                       |                       🟢 agrees; silent on the seam                        |          –           |                 –                  |          –          |
 
@@ -5689,6 +5690,57 @@ ______________________________________________________________________
 `transcript_coordinates_round_trip` and `intron_offsets_agree_from_either_exon` (properties);
 `transcript_coordinates_test::spdi_interval_honours_cds_end_anchor`, `::spdi_interval_honours_non_zero_cds_start`,
 `::spdi_interval_on_minus_strand`.
+
+</details>
+
+______________________________________________________________________
+
+### A transcript model that contradicts itself is refused
+
+> **A transcript model whose parts disagree is a `ValidationError` that names the transcript and the contradiction, from
+> every operation that numbers a position on it: a CDS with one end, or one that ends before it starts; a placement with
+> no exon; an exon whose genomic span runs backwards, that lies on the other strand from its placement, that shares a
+> genome base with another exon, or whose transcript indices are not the ones its alignment and the exons before it
+> give. A CDS that ends past the record's last base is refused where the protein is predicted.**
+
+A model states some facts twice: the strand on the placement and on each exon, and an exon's length as its transcript
+indices and as its alignment. weaver reads each fact from one of the two places, so a model in which they disagree was
+read without a word about the other. A CDS declared from index 9 to index 3 numbered `c.3` as `c.*8`, and its protein
+consequence took a length below zero; an exon declared on the other strand projected to the complement of its bases.
+Each answer is what the model says in one place and contradicts what it says in another, which is a guess about which
+place is wrong.
+
+The check is made once, when a transcript's positions are first needed, so no operation carries its own. The length of
+the record is not part of the model, so the CDS end is held against the record's sequence where it is read to predict
+the protein, and a transcript position past the last exon is refused as any position outside every exon is
+([A position outside every exon is an error](#a-position-outside-every-exon-is-an-error)). A record that no genome
+places is written with no placement, and a placement with no exon is refused.
+
+**Example** (`NM_X.1` is 20 bases, two exons of ten on the plus strand at `g.11_20` and `g.31_40`, with its CDS at the
+transcript indices 3 to 17):
+
+| Input                                                         |     | Output            | Note                           |
+| :------------------------------------------------------------ | :-: | :---------------- | :----------------------------- |
+| `c_to_g   NM_X.1:c.8del`                                      | `→` | `NC_X.1:g.31del`  | the model as described         |
+| `normalize` `NM_X.1:c.3dup`, CDS declared from 9 to 3         | `→` | `ValidationError` | not `c.*8dup`                  |
+| `c_to_p   NM_X.1:c.3dup`, CDS declared from 3 to 20           | `→` | `ValidationError` | index 20 is past the last base |
+| `c_to_g   NM_X.1:c.8del`, exon 2 declared on the minus strand | `→` | `ValidationError` | not `g.40del`                  |
+| `c_to_g   NM_X.1:c.8del`, exon 2 declared at `g.20_29`        | `→` | `ValidationError` | `g.20` is exon 1's last base   |
+| `c_to_g   NM_X.1:c.8del`, exon 2 declared as indices 10 to 21 | `→` | `ValidationError` | its alignment has ten bases    |
+| `g_to_c   NC_X.1:g.31del`, placement with no exon             | `→` | `ValidationError` |                                |
+
+- **Spec (silent):** none; weaver's own interface.
+
+<details>
+<summary><strong>Tests asserting this choice (11)</strong></summary>
+
+`malformed_transcript_model_test::the_well_formed_model_projects`, `::c_to_p_refuses_a_cds_that_ends_before_it_starts`,
+`::normalize_refuses_a_cds_that_ends_before_it_starts`,
+`::c_to_p_refuses_a_cds_that_ends_past_the_last_base_of_the_record`, `::c_to_g_refuses_a_cds_with_a_start_and_no_end`,
+`::c_to_g_refuses_an_exon_whose_genomic_span_runs_backwards`,
+`::c_to_g_refuses_an_exon_on_the_other_strand_from_its_placement`, `::c_to_g_refuses_exons_that_share_a_genome_base`,
+`::c_to_g_refuses_exons_whose_transcript_order_is_not_their_genomic_order`,
+`::c_to_g_refuses_an_exon_declared_longer_than_its_alignment`, `::g_to_c_refuses_a_placement_with_no_exon`.
 
 </details>
 

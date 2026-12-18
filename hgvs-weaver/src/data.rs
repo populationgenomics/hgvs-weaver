@@ -355,6 +355,30 @@ impl TranscriptData {
         })
     }
 
+    /// The CDS's first and last transcript index, inclusive; `None` for a
+    /// non-coding transcript.
+    ///
+    /// # Errors
+    ///
+    /// A [`HgvsError::ValidationError`] for a model that has one end of a
+    /// CDS without the other, or a CDS that ends before it starts.
+    pub fn cds(&self) -> Result<Option<(TranscriptPos, TranscriptPos)>, HgvsError> {
+        let malformed = |why: String| malformed(&self.ac, why);
+        match (self.cds_start_index, self.cds_end_index) {
+            (None, None) => Ok(None),
+            // The index after the CDS, `end + 1`, is a position too.
+            (Some(start), Some(end)) if 0 <= start.0 && start <= end && end.0 < i32::MAX => {
+                Ok(Some((start, end)))
+            }
+            (Some(start), Some(end)) => Err(malformed(format!(
+                "its CDS runs from the transcript index {} to {}",
+                start.0, end.0
+            ))),
+            (Some(_), None) => Err(malformed("its CDS has a start and no end".into())),
+            (None, Some(_)) => Err(malformed("its CDS has an end and no start".into())),
+        }
+    }
+
     /// The same model with the codon at `cds_start_index` read as `cds_start`.
     pub fn with_cds_start(self, cds_start: CdsStart) -> Self {
         TranscriptData { cds_start, ..self }
@@ -367,6 +391,12 @@ impl TranscriptData {
             ..self
         }
     }
+}
+
+/// The refusal of the transcript model of `ac`, which contradicts itself as
+/// `why` says.
+pub(crate) fn malformed(ac: &str, why: impl std::fmt::Display) -> HgvsError {
+    HgvsError::ValidationError(format!("{ac}: the transcript model is malformed: {why}"))
 }
 
 /// Interface for retrieving transcript and sequence data.

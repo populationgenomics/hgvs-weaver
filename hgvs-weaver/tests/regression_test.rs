@@ -1,6 +1,7 @@
 mod support;
 
-use hgvs_weaver::data::Strand;
+use hgvs_weaver::coords::TranscriptPos;
+use hgvs_weaver::data::{Strand, TranscriptData};
 use hgvs_weaver::equivalence::{EquivalenceLevel, VariantEquivalence};
 use hgvs_weaver::error::HgvsError;
 use hgvs_weaver::mapper::VariantMapper;
@@ -29,12 +30,10 @@ fn provider() -> Provider {
         .sequence("NP_BRAF", &braf_protein)
         .sequence("NM_BRAF", &braf)
         .sequence("NC_BRAF", &braf)
-        .transcript(transcript(
+        .transcript(TranscriptData::unplaced(
             "NM_BRAF",
-            "NC_BRAF",
-            Strand::Plus,
-            Some((0, 3000)),
-            vec![],
+            "TEST",
+            Some((TranscriptPos(0), TranscriptPos(3000))),
         ))
         .protein_for("NM_BRAF", "NP_BRAF");
     // One minus-strand exon: transcript index i is genomic index 4000 - i, so

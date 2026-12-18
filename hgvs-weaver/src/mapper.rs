@@ -1914,25 +1914,18 @@ pub(crate) fn cds_bounds(
     transcript: &TranscriptData,
     len: usize,
 ) -> Result<(usize, usize), HgvsError> {
-    let cds_start_tx = transcript
-        .cds_start_index
-        .ok_or_else(|| HgvsError::ValidationError("Missing CDS start".into()))?;
-    let cds_end_tx = transcript
-        .cds_end_index
-        .ok_or_else(|| HgvsError::ValidationError("Missing CDS end".into()))?;
+    let (cds_start_tx, cds_end_tx) = transcript
+        .cds()?
+        .ok_or_else(|| HgvsError::ValidationError(format!("{} has no CDS", transcript.ac)))?;
     let cds_start = checked_usize(cds_start_tx.0, "CDS start")?;
     let cds_end = checked_usize(cds_end_tx.0, "CDS end")?;
-    if len < cds_end {
-        return Err(HgvsError::ValidationError(format!(
-            "Transcript sequence too short (len={}, expected at least {})",
-            len, cds_end
-        )));
-    }
-    if cds_start > len {
-        return Err(HgvsError::ValidationError(format!(
-            "CDS start {} out of sequence bounds {}",
-            cds_start, len
-        )));
+    if cds_end >= len {
+        return Err(crate::data::malformed(
+            &transcript.ac,
+            format_args!(
+                "its CDS ends at the transcript index {cds_end}, and its sequence has {len} bases"
+            ),
+        ));
     }
     Ok((cds_start, cds_end))
 }
@@ -3532,14 +3525,11 @@ impl<'a> VariantMapper<'a> {
             ),
             None,
         )?;
-        let cds_start = transcript
-            .cds_start_index
-            .ok_or_else(|| HgvsError::ValidationError("No CDS start for transcript".into()))?
-            .0 as usize;
         let tx_seq = self
             .refs
             .reference(tx_ac, IdentifierType::TranscriptAccession)
             .whole()?;
+        let (cds_start, _) = cds_bounds(&transcript, tx_seq.len())?;
         let codon_start = cds_start + (aa_pos - 1) * 3;
         let codon_end = codon_start + 3;
         if codon_end > tx_seq.len() {

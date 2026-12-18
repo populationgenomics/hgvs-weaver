@@ -1,5 +1,5 @@
 use crate::cigar::Projected;
-use crate::data::{ExonData, Placement, Strand, TranscriptData};
+use crate::data::{malformed, ExonData, Placement, Strand, TranscriptData};
 use crate::error::HgvsError;
 use crate::normalize::ExonBounds;
 use crate::structs::{
@@ -55,7 +55,33 @@ struct Aligned {
 }
 
 impl Aligned {
-    fn new(placement: &Placement) -> Result<Self, HgvsError> {
+    /// The exons of `placement`, the placement of the transcript `ac`, once
+    /// they are found to lie on the placement's strand, each over a genomic span
+    /// that runs forwards, in one order along the genome and the transcript,
+    /// with no base of the genome in two of them.
+    fn new(ac: &str, placement: &Placement) -> Result<Self, HgvsError> {
+        if placement.exons.is_empty() {
+            return Err(malformed(ac, "its placement has no exon"));
+        }
+        for exon in &placement.exons {
+            let (start, end) = (exon.reference_start.0, exon.reference_end.0);
+            // The half-open end of the span, `end + 1`, is a position too.
+            if start < 0 || end < start || end == i32::MAX {
+                return Err(malformed(
+                    ac,
+                    format_args!("an exon spans the genomic indices {start} to {end}"),
+                ));
+            }
+            if exon.alt_strand != placement.strand {
+                return Err(malformed(
+                    ac,
+                    format_args!(
+                        "the exon at the genomic indices {start} to {end} is on the other \
+                         strand from its placement"
+                    ),
+                ));
+            }
+        }
         let mut exons = placement.exons.to_vec();
         if placement.strand == Strand::Plus {
             exons.sort_by_key(|e| e.reference_start.0);
@@ -73,10 +99,58 @@ impl Aligned {
                 cigar_mappers.push(None);
             }
         }
-        Ok(Aligned {
+        let aligned = Aligned {
             exons,
             cigar_mappers,
-        })
+        };
+        aligned.check_order(ac)?;
+        Ok(aligned)
+    }
+
+    /// Refuses exons that share a genome base, and an exon whose transcript
+    /// indices are not the ones its alignment and the exons before it give.
+    fn check_order(&self, ac: &str) -> Result<(), HgvsError> {
+        let mut first = 0i32;
+        for (i, exon) in self.exons.iter().enumerate() {
+            if let Some(before) = i.checked_sub(1).map(|b| &self.exons[b]) {
+                let (lower, upper) = if exon.reference_start.0 > before.reference_start.0 {
+                    (before, exon)
+                } else {
+                    (exon, before)
+                };
+                if lower.reference_end.0 >= upper.reference_start.0 {
+                    return Err(malformed(
+                        ac,
+                        format_args!(
+                            "exons {i} and {} share the genomic index {}",
+                            i + 1,
+                            upper.reference_start.0
+                        ),
+                    ));
+                }
+            }
+            let len = self.tx_len(i);
+            let end = first.checked_add(len).filter(|_| len > 0);
+            if end != Some(exon.transcript_end.0) || exon.transcript_start.0 != first {
+                return Err(malformed(
+                    ac,
+                    format_args!(
+                        "exon {} is declared over the transcript indices {} to {}, and its \
+                         alignment gives it {len} bases from index {first}",
+                        i + 1,
+                        exon.transcript_start.0,
+                        exon.transcript_end.0
+                    ),
+                ));
+            }
+            first = exon.transcript_end.0;
+        }
+        Ok(())
+    }
+
+    /// How many transcript bases the exons carry.
+    fn length(&self) -> i32 {
+        self.exons.last().map_or(0, |e| e.transcript_end.0)
     }
 
     /// How many transcript bases exon `i` (transcript order) carries.
@@ -92,11 +166,21 @@ impl Aligned {
 
 impl TranscriptMapper {
     /// Creates a new `TranscriptMapper` for the given transcript.
+    ///
+    /// # Errors
+    ///
+    /// A [`HgvsError::ValidationError`] for a model that contradicts itself:
+    /// a CDS with one end, or one that ends before it starts; a placement
+    /// with no exon; an exon whose genomic span runs backwards, that is on
+    /// the other strand from its placement, that shares a genome base with
+    /// another, or whose transcript indices are not the ones its alignment
+    /// and the exons before it give.
     pub fn new(transcript: TranscriptData) -> Result<Self, HgvsError> {
+        transcript.cds()?;
         let aligned = transcript
             .placement
             .as_ref()
-            .map(Aligned::new)
+            .map(|placement| Aligned::new(&transcript.ac, placement))
             .transpose()?;
         Ok(TranscriptMapper {
             transcript,
@@ -593,8 +677,7 @@ impl TranscriptMapper {
     /// [`HgvsError::PositionOutsideSequence`]; `None` for one before the
     /// first, which that error, counting from 0, cannot name.
     fn past_the_end(&self, aligned: &Aligned, n_pos: TranscriptPos) -> Option<HgvsError> {
-        let length: i32 = (0..aligned.exons.len()).map(|i| aligned.tx_len(i)).sum();
-        match (usize::try_from(n_pos.0), usize::try_from(length)) {
+        match (usize::try_from(n_pos.0), usize::try_from(aligned.length())) {
             (Ok(start), Ok(length)) => Some(HgvsError::PositionOutsideSequence {
                 accession: self.transcript.ac.clone(),
                 start,
@@ -696,16 +779,16 @@ mod tests {
         // For minus strand, transcript order should be [2000, 2100] then [1000, 1100]
         let exons = vec![
             ExonData {
-                transcript_start: TranscriptPos(0), // Placeholder
-                transcript_end: TranscriptPos(100),
+                transcript_start: TranscriptPos(101),
+                transcript_end: TranscriptPos(202),
                 reference_start: GenomicPos(1000),
                 reference_end: GenomicPos(1100),
                 alt_strand: crate::data::Strand::Minus,
                 cigar: "101M".to_string(),
             },
             ExonData {
-                transcript_start: TranscriptPos(101),
-                transcript_end: TranscriptPos(201),
+                transcript_start: TranscriptPos(0),
+                transcript_end: TranscriptPos(101),
                 reference_start: GenomicPos(2000),
                 reference_end: GenomicPos(2100),
                 alt_strand: crate::data::Strand::Minus,
@@ -731,7 +814,7 @@ mod tests {
     fn test_g_to_n_intronic_offset() {
         let exons = vec![ExonData {
             transcript_start: TranscriptPos(0),
-            transcript_end: TranscriptPos(10),
+            transcript_end: TranscriptPos(11),
             reference_start: GenomicPos(1000),
             reference_end: GenomicPos(1010),
             alt_strand: crate::data::Strand::Plus,
@@ -759,7 +842,7 @@ mod tests {
         // Tgt index: 0 1 2 3 4 _ 5 6 7 8 9
         let exons = vec![ExonData {
             transcript_start: TranscriptPos(0),
-            transcript_end: TranscriptPos(9),
+            transcript_end: TranscriptPos(10),
             reference_start: GenomicPos(1000),
             reference_end: GenomicPos(1010),
             alt_strand: crate::data::Strand::Plus,
