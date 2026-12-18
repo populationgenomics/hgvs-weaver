@@ -103,7 +103,7 @@ impl fmt::Display for ConsequenceTerm {
 }
 
 /// The longest intron Ensembl does not read as one: it takes an intron of
-/// thirteen bases or fewer for an artefact of the alignment.
+/// thirteen bases or fewer for an artefact of the placement.
 const SHORT_INTRON: i64 = 13;
 
 /// The most bases a change is shifted through, or copied, to find where it
@@ -150,9 +150,10 @@ refusals! {
     /// coding sequence into a first codon at which translation does not
     /// start.
     AcrossStartCodon,
-    /// The change loses the stop and also changes a residue before it without
-    /// shifting the frame; or it changes the protein at the stop codon and
-    /// neither loses the stop nor only adds residues in frame before it.
+    /// The change alters the stop codon so that the stop is lost, and also
+    /// changes a residue before it; or it changes the protein at the stop
+    /// codon and neither loses the stop nor only adds residues in frame
+    /// before it.
     AcrossStopCodon,
     /// The change touches bases only one of the transcript record and the
     /// genome holds, so it is not one change on both; or such bases lie
@@ -775,7 +776,11 @@ fn protein_terms(
             Err(Refusal::AcrossStopCodon)
         };
     }
-    if reading.in_frame() && reading.loses_stop() {
+    // With the stop lost, the bases added or removed past the last residue
+    // count for nothing in the frame.
+    let (_, to) = reading.changed_reference_bases();
+    let reaches_the_stop_codon = reading.stop_codon_start().is_some_and(|stop| to > stop);
+    if reading.loses_stop() && (reading.in_frame() || reaches_the_stop_codon) {
         return Err(Refusal::AcrossStopCodon);
     }
     let mut terms = vec![in_frame_kind];
@@ -1393,9 +1398,13 @@ impl VariantMapper<'_> {
         );
         let (edited, reference) = (edited.as_bytes(), record.as_bytes());
         let (through_the_stop, from_the_start) = (&reference[..=cds_end], &reference[cds_start..]);
-        // The record still ends with its coding sequence and what follows:
-        // the change is before it, however it is written.
-        if edited.len() >= from_the_start.len()
+        // The change does not lie past the first codon, and the record still
+        // ends with its coding sequence and what follows: the change is
+        // before the coding sequence, however it is written. One that lies
+        // past the first codon leaves translation starting where it did, and
+        // is read by its codons.
+        if edit.start < cds_start + 3
+            && edited.len() >= from_the_start.len()
             && edited[edited.len() - from_the_start.len()..].eq_ignore_ascii_case(from_the_start)
         {
             if transcript.cds_start != CdsStart::Initiator {

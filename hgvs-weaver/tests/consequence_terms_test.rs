@@ -351,8 +351,12 @@ has_the_terms! {
         "NM_F.1:c.4_5delinsA" => ["frameshift_variant", "splice_region_variant"];
     a_frameshift_that_leaves_the_protein_as_it_was_is_still_a_frameshift:
         "NM_SF.1:c.9_12del" => ["frameshift_variant"];
-    a_frameshift_that_changes_the_last_residue_and_runs_through_the_stop:
-        "NM_F.1:c.23_26del" => ["frameshift_variant", "splice_region_variant"];
+    a_frameshift_that_changes_the_last_residue_and_keeps_the_stop_codons_bases:
+        "NM_F.1:c.23del" => ["frameshift_variant", "splice_region_variant"];
+    a_duplication_from_the_5_utr_into_the_coding_sequence_past_the_start_codon:
+        "NM_F.1:c.-2_5dup" => ["frameshift_variant", "splice_region_variant"];
+    a_duplication_of_the_start_codon_adds_a_residue_after_it:
+        "NM_K.1:c.1_3dup" => ["inframe_insertion"];
     a_frameshift_whose_first_changed_residue_is_a_stop_is_also_stop_gained:
         "NM_F.1:c.13_14insA" => ["stop_gained", "frameshift_variant"];
     a_deletion_of_a_codon_is_an_inframe_deletion:
@@ -607,6 +611,10 @@ is_refused! {
         "NM_F.1:c.-3_7delinsTCCATGAAAT" => AcrossStartCodon;
     a_deletion_from_the_5_utr_into_a_first_codon_that_does_not_initiate:
         "NM_INT.1:c.-2_2del" => AcrossStartCodon;
+    a_frameshift_that_changes_the_last_residue_and_removes_a_base_of_the_stop_codon:
+        "NM_F.1:c.23_26del" => AcrossStopCodon;
+    a_frameshift_from_the_last_codon_through_the_stop_codon_into_the_3_utr:
+        "NM_F.1:c.23_*2del" => AcrossStopCodon;
     a_deletion_in_frame_that_changes_the_last_residue_and_loses_the_stop:
         "NM_F.1:c.22_27del" => AcrossStopCodon;
     a_delins_of_as_many_bases_that_changes_the_last_residue_and_loses_the_stop:
