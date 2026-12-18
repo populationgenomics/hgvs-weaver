@@ -5782,8 +5782,10 @@ another place came back without an error. weaver does not relate two placements 
 ([`PRODUCT.md`](../PRODUCT.md)), so the only answer on a sequence with no placement is that there is none.
 
 The error is the one a provider raises itself when it holds no placement on the genome named, as `weaver.refseq` and
-hgvs-weaver-data do, so a caller sees one class whichever side noticed. The two accessions are compared as written. A
-record placed on no genome is still returned unplaced, and is refused as that
+hgvs-weaver-data do, so a caller sees one class whichever side noticed. The two accessions are compared as written, so a
+provider that is asked for `NC_X` or `chr1` and answers with a model that names `NC_X.1` is refused too. Which names are
+one sequence is the provider's knowledge, and weaver holds no table of them, so the provider answers with the name it
+was asked or fails. A record placed on no genome is still returned unplaced, and is refused as that
 ([A record with no genome placement is one stretch](#a-record-with-no-genome-placement-is-one-stretch)).
 
 **Example** (`NM_X.1` is placed on `NC_X.1` alone; `NT_X.1` is a scaffold with the same bases; the provider answers with
@@ -5799,7 +5801,7 @@ the one placement it holds):
 - **Spec (silent):** none; weaver's own interface.
 
 <details>
-<summary><strong>Tests asserting this choice (9)</strong></summary>
+<summary><strong>Tests asserting this choice (10)</strong></summary>
 
 `placement_on_named_genome_test::g_to_c_projects_a_description_on_the_genome_the_transcript_is_placed_on`,
 `::g_to_c_refuses_a_description_on_a_scaffold_the_transcript_is_not_placed_on`,
@@ -5808,7 +5810,8 @@ the one placement it holds):
 `::c_to_g_refuses_a_named_genome_the_transcript_is_not_placed_on`,
 `::n_to_g_refuses_a_named_genome_the_transcript_is_not_placed_on`,
 `::r_to_g_refuses_a_named_genome_the_transcript_is_not_placed_on`,
-`::c_to_g_projects_onto_the_named_genome_the_transcript_is_placed_on`;
+`::c_to_g_projects_onto_the_named_genome_the_transcript_is_placed_on`,
+`::c_to_g_refuses_another_name_of_the_genome_the_transcript_is_placed_on`;
 `tests/test_typed_errors.py::test_a_placement_on_another_genome_than_the_one_named_is_a_data_provider_error`.
 
 </details>

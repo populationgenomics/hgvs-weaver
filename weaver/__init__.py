@@ -205,10 +205,24 @@ class DataProvider(Protocol):
         """Retrieve transcript model for the given accession.
 
         If reference_ac is provided, returns the placement on that genome, and raises
-        DataProviderError where the transcript has none there: weaver refuses a placement
-        on another genome with that error, since its positions are not reference_ac's.
-        A record placed on no genome is returned unplaced whatever reference_ac is, so
-        weaver can say the placement is missing rather than report the lookup failing.
+        DataProviderError where the transcript has none there. A provider that is asked
+        for the model on a named sequence returns a model whose reference_accession is
+        that name exactly as it was asked, or fails. The two are compared as written:
+        asked for NC_X or chr1, a model that names NC_X.1 is a model on another sequence,
+        and weaver refuses it with DataProviderError, since its positions are not
+        reference_ac's. A record placed on no genome is returned unplaced whatever
+        reference_ac is, so weaver can say the placement is missing rather than report
+        the lookup failing.
+
+        The exons of a placed model are in one order on the genome and on the
+        transcript. Taken along the genome in the direction of the strand, the first
+        exon starts at transcript index 0 and each later exon starts at the index where
+        the exon before it ends, and no two exons share a genome base. The cigar of an
+        exon spans exactly the exon's bases: the genome bases from reference_start to
+        reference_end and the transcript bases from transcript_start to transcript_end.
+        Bases clipped from an end of the alignment are transcript bases too, and are
+        written as an insertion (I). A model that breaks one of these rules is refused
+        when its positions are first needed.
         """
         ...
 

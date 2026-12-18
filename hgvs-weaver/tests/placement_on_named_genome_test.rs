@@ -156,3 +156,17 @@ fn c_to_g_projects_onto_the_named_genome_the_transcript_is_placed_on() {
         "NC_X.1:g.31del"
     );
 }
+
+#[test]
+fn c_to_g_refuses_another_name_of_the_genome_the_transcript_is_placed_on() {
+    let provider = provider().sequence("NC_X", &genome());
+    match VariantMapper::new(&provider).c_to_g(&coding("NM_X.1:c.8del"), Some("NC_X")) {
+        Err(HgvsError::DataProviderError(message)) => {
+            assert!(
+                message.contains("on NC_X,") && message.contains("on NC_X.1"),
+                "{message}"
+            );
+        }
+        other => panic!("expected the placement on NC_X.1 refused, got {other:?}"),
+    }
+}
