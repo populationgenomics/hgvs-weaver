@@ -89,16 +89,19 @@ class ConsequenceRefusal:
     """
     Why VariantMapper.consequence_terms states no terms for a change.
 
-    AcrossExonBorder: the change covers bases on both sides of an exon border, or is an insertion written between an
-    exon's border and the base beyond it or between two exons; the transcript's first and last bases are borders too.
-    WholeExon: it removes every base of an exon, or replaces them by another number of bases. AcrossStartCodon: it is
-    written from the 5'UTR into the coding sequence, leaves the start codon in place and changes a coding base, or is
-    written into a first codon at which translation does not start. AcrossStopCodon: it reaches the stop codon and
-    does more than lose it or add residues before it. AlignmentGap: it touches bases only one of the transcript record
-    and the genome holds, or has such bases between it and an exon border. ReadThroughStop: its coding sequence reads
-    through a stop codon other than a selenocysteine TGA. OpenCds: the coding sequence is open at an end. NoStopCodon:
-    the coding sequence is not declared to end at a stop codon. BeyondFlank: it lies more than 5,000 bases from the
-    transcript. CisAllele: the description is a cis allele, whose members are read one at a time.
+    AcrossExonBorder: the change covers bases on both sides of an exon border, can be written on either side of
+    one, or is an insertion at one; the transcript's first and last bases are borders too. WholeExon: it removes
+    every base of an exon. ShortIntron: it lies in an intron of thirteen bases or fewer, or in the three exon bases
+    beside one, which Ensembl does not read as an intron. PositionsDiffer: it lies in a repeat inside an intron or a
+    flank, and the positions it could equally be written at do not have the same terms. AcrossStartCodon: it
+    changes the 5'UTR and the coding sequence together and leaves the first codon in place, or reaches from before
+    the coding sequence into a first codon at which translation does not start. AcrossStopCodon: it reaches the
+    stop codon and does more than lose it or add residues before it. AlignmentGap: it touches bases only one of the
+    transcript record and the genome holds, or has such bases between it and an exon border. ReadThroughStop: its
+    coding sequence reads through a stop codon other than a selenocysteine TGA. OpenCds: its terms depend on a
+    start or stop codon the coding sequence does not carry. NoStopCodon: its terms depend on where the coding
+    sequence ends, and it is not declared to end at a stop codon. BeyondFlank: it lies more than 5,000 bases from
+    the transcript. CisAllele: the description is a cis allele, whose members are read one at a time.
     """
     def __hash__(self) -> int: ...
     def __eq__(self, value: object, /) -> bool: ...
@@ -107,6 +110,8 @@ class ConsequenceRefusal:
     def __reduce__(self) -> tuple: ...
     AcrossExonBorder: ClassVar[ConsequenceRefusal]
     WholeExon: ClassVar[ConsequenceRefusal]
+    ShortIntron: ClassVar[ConsequenceRefusal]
+    PositionsDiffer: ClassVar[ConsequenceRefusal]
     AcrossStartCodon: ClassVar[ConsequenceRefusal]
     AcrossStopCodon: ClassVar[ConsequenceRefusal]
     AlignmentGap: ClassVar[ConsequenceRefusal]
@@ -669,10 +674,12 @@ class VariantMapper:
 
         The terms are the Sequence Ontology terms Ensembl's Variant Effect Predictor reports for a transcript,
         spelled as Ensembl spells them and most severe first by its order: every term that holds, so a change
-        beside an exon border carries a splice term with its coding term. Where the change lies is read from the
-        positions written, a duplication as the insertion after its last base. What it does to the protein is
-        read from the edited transcript's codons, as c_to_p reads it. A change whose terms neither reading
-        settles raises NoConsequenceTermsError; no term stands in for one that is not known.
+        beside an exon border carries a splice term with its coding term. They are the terms of the change,
+        whichever way it is spelled: of the bases that differ once the bases a delins writes back are taken off,
+        and, for an insertion or deletion in a repeat, of the 3'-most position in its exon. What it does to the
+        protein is read from the edited transcript's codons, as c_to_p reads it. A change whose terms these do
+        not settle raises NoConsequenceTermsError; no term stands in for one that is not known. Outside an exon,
+        and where a change reaches an exon's border, the bases are read from the genome the transcript is placed on.
 
         Args:
             var: The coding or non-coding Variant.
@@ -691,6 +698,9 @@ class VariantMapper:
             PositionOutsideSequenceError: If a position lies past the transcript's last base, or an intronic
                 one counts its offset from a base that is not an exon border, or lies past the end of its
                 intron.
+            ValidationError: If a position lies before the transcript's first base, a range runs backwards,
+                an insertion is not written between two neighbouring bases, or the transcript model's coding
+                sequence does not lie in its record.
             HGVSError: If the transcript or a sequence cannot be read.
         """
     def protein_vrs(self, var_c: Variant, protein_ac: str | None = None) -> dict:

@@ -467,12 +467,38 @@ impl CisMemberError {
     }
 }
 
-#[pyclass(name = "ConsequenceRefusal", module = "weaver._weaver", from_py_object)]
-#[doc = "Why VariantMapper.consequence_terms states no terms for a change.\n\nAcrossExonBorder: the change covers bases on both sides of an exon border, or is an insertion written between an\nexon's border and the base beyond it or between two exons; the transcript's first and last bases are borders too.\nWholeExon: it removes every base of an exon, or replaces them by another number of bases. AcrossStartCodon: it is\nwritten from the 5'UTR into the coding sequence, leaves the start codon in place and changes a coding base, or is\nwritten into a first codon at which translation does not start. AcrossStopCodon: it reaches the stop codon and\ndoes more than lose it or add residues before it. AlignmentGap: it touches bases only one of the transcript record\nand the genome holds, or has such bases between it and an exon border. ReadThroughStop: its coding sequence reads\nthrough a stop codon other than a selenocysteine TGA. OpenCds: the coding sequence is open at an end. NoStopCodon:\nthe coding sequence is not declared to end at a stop codon. BeyondFlank: it lies more than 5,000 bases from the\ntranscript. CisAllele: the description is a cis allele, whose members are read one at a time."]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum PyConsequenceRefusal {
+/// Declares the Python enum of refusals and how each of the core's is read as
+/// one, from one list of names, so that a member and its arm cannot differ.
+macro_rules! consequence_refusals {
+    ($(#[$attribute:meta])* $($name:ident),+ $(,)?) => {
+        $(#[$attribute])*
+        pub enum PyConsequenceRefusal {
+            $($name),+
+        }
+
+        /// `refusal` as Python sees it; `None` for one the core has and this
+        /// list does not, which the count below rules out.
+        fn consequence_refusal(refusal: Refusal) -> Option<PyConsequenceRefusal> {
+            match refusal {
+                $(Refusal::$name => Some(PyConsequenceRefusal::$name),)+
+                _ => None,
+            }
+        }
+
+        // One arm per name, each a refusal of the core's, and as many names
+        // as the core has refusals: every refusal has its member.
+        const _: () = assert!(Refusal::ALL.len() == [$(stringify!($name)),+].len());
+    };
+}
+
+consequence_refusals! {
+    #[pyclass(name = "ConsequenceRefusal", module = "weaver._weaver", from_py_object)]
+    #[doc = "Why VariantMapper.consequence_terms states no terms for a change.\n\nAcrossExonBorder: the change covers bases on both sides of an exon border, can be written on either side of\none, or is an insertion at one; the transcript's first and last bases are borders too. WholeExon: it removes\nevery base of an exon. ShortIntron: it lies in an intron of thirteen bases or fewer, or in the three exon bases\nbeside one, which Ensembl does not read as an intron. PositionsDiffer: it lies in a repeat inside an intron or a\nflank, and the positions it could equally be written at do not have the same terms. AcrossStartCodon: it\nchanges the 5'UTR and the coding sequence together and leaves the first codon in place, or reaches from before\nthe coding sequence into a first codon at which translation does not start. AcrossStopCodon: it reaches the\nstop codon and does more than lose it or add residues before it. AlignmentGap: it touches bases only one of the\ntranscript record and the genome holds, or has such bases between it and an exon border. ReadThroughStop: its\ncoding sequence reads through a stop codon other than a selenocysteine TGA. OpenCds: its terms depend on a\nstart or stop codon the coding sequence does not carry. NoStopCodon: its terms depend on where the coding\nsequence ends, and it is not declared to end at a stop codon. BeyondFlank: it lies more than 5,000 bases from\nthe transcript. CisAllele: the description is a cis allele, whose members are read one at a time."]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     AcrossExonBorder,
     WholeExon,
+    ShortIntron,
+    PositionsDiffer,
     AcrossStartCodon,
     AcrossStopCodon,
     AlignmentGap,
@@ -481,24 +507,6 @@ pub enum PyConsequenceRefusal {
     NoStopCodon,
     BeyondFlank,
     CisAllele,
-}
-
-/// `refusal` as Python sees it; `None` for a refusal added to the core
-/// without a member here.
-fn consequence_refusal(refusal: Refusal) -> Option<PyConsequenceRefusal> {
-    match refusal {
-        Refusal::AcrossExonBorder => Some(PyConsequenceRefusal::AcrossExonBorder),
-        Refusal::WholeExon => Some(PyConsequenceRefusal::WholeExon),
-        Refusal::AcrossStartCodon => Some(PyConsequenceRefusal::AcrossStartCodon),
-        Refusal::AcrossStopCodon => Some(PyConsequenceRefusal::AcrossStopCodon),
-        Refusal::AlignmentGap => Some(PyConsequenceRefusal::AlignmentGap),
-        Refusal::ReadThroughStop => Some(PyConsequenceRefusal::ReadThroughStop),
-        Refusal::OpenCds => Some(PyConsequenceRefusal::OpenCds),
-        Refusal::NoStopCodon => Some(PyConsequenceRefusal::NoStopCodon),
-        Refusal::BeyondFlank => Some(PyConsequenceRefusal::BeyondFlank),
-        Refusal::CisAllele => Some(PyConsequenceRefusal::CisAllele),
-        _ => None,
-    }
 }
 
 #[pymethods]
@@ -1684,7 +1692,7 @@ impl PyVariantMapper {
     }
 
     #[pyo3(signature = (var))]
-    #[doc = "States the consequence terms of a coding (c.) or non-coding (n.) description on its transcript.\n\nThe terms are the Sequence Ontology terms Ensembl's Variant Effect Predictor reports for a transcript,\nspelled as Ensembl spells them and most severe first by its order: every term that holds, so a change\nbeside an exon border carries a splice term with its coding term. Where the change lies is read from the\npositions written, a duplication as the insertion after its last base. What it does to the protein is\nread from the edited transcript's codons, as c_to_p reads it. A change whose terms neither reading\nsettles raises NoConsequenceTermsError; no term stands in for one that is not known.\n\nArgs:\n    var: The coding or non-coding Variant.\n\nReturns:\n    The terms, most severe first; never empty.\n\nRaises:\n    ValueError: If var is neither a c. nor an n. description, nor a cis allele of them.\n    NoConsequenceTermsError: If the terms are not stated: its refusal says why.\n    UnsupportedOperationError: If var is not one change of written bases at an exact position: an\n        identity, an uncertain position, bases known only by their count or written as N, a repeat,\n        a copy number or a conversion. Also if the transcript is placed on no genome, whose exons\n        are then not known.\n    ReferenceMismatchError: If a base var writes is not what its reference holds.\n    PositionOutsideSequenceError: If a position lies past the transcript's last base, or an intronic\n        one counts its offset from a base that is not an exon border, or lies past the end of its\n        intron.\n    HGVSError: If the transcript or a sequence cannot be read."]
+    #[doc = "States the consequence terms of a coding (c.) or non-coding (n.) description on its transcript.\n\nThe terms are the Sequence Ontology terms Ensembl's Variant Effect Predictor reports for a transcript,\nspelled as Ensembl spells them and most severe first by its order: every term that holds, so a change\nbeside an exon border carries a splice term with its coding term. They are the terms of the change,\nwhichever way it is spelled: of the bases that differ once the bases a delins writes back are taken off,\nand, for an insertion or deletion in a repeat, of the 3'-most position in its exon. What it does to the\nprotein is read from the edited transcript's codons, as c_to_p reads it. A change whose terms these do\nnot settle raises NoConsequenceTermsError; no term stands in for one that is not known. Outside an exon,\nand where a change reaches an exon's border, the bases are read from the genome the transcript is placed on.\n\nArgs:\n    var: The coding or non-coding Variant.\n\nReturns:\n    The terms, most severe first; never empty.\n\nRaises:\n    ValueError: If var is neither a c. nor an n. description, nor a cis allele of them.\n    NoConsequenceTermsError: If the terms are not stated: its refusal says why.\n    UnsupportedOperationError: If var is not one change of written bases at an exact position: an\n        identity, an uncertain position, bases known only by their count or written as N, a repeat,\n        a copy number or a conversion. Also if the transcript is placed on no genome, whose exons\n        are then not known.\n    ReferenceMismatchError: If a base var writes is not what its reference holds.\n    PositionOutsideSequenceError: If a position lies past the transcript's last base, or an intronic\n        one counts its offset from a base that is not an exon border, or lies past the end of its\n        intron.\n    ValidationError: If a position lies before the transcript's first base, a range runs backwards,\n        an insertion is not written between two neighbouring bases, or the transcript model's coding\n        sequence does not lie in its record.\n    HGVSError: If the transcript or a sequence cannot be read."]
     fn consequence_terms(&self, _py: Python, var: &PyVariant) -> PyResult<Vec<&'static str>> {
         let on_a_transcript = match &var.inner {
             SequenceVariant::Coding(_) | SequenceVariant::NonCoding(_) => true,

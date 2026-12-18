@@ -60,9 +60,10 @@ def mapper() -> weaver.VariantMapper:
 
 
 def test_the_terms_are_ensembls_spellings_most_severe_first(mapper: weaver.VariantMapper) -> None:
-    terms = mapper.consequence_terms(weaver.parse("NM_T.1:c.7G>T"))
+    # ATG AAG becomes ATG TAA AG, in the last three bases of exon 1. By the alphabet the order would be another.
+    terms = mapper.consequence_terms(weaver.parse("NM_T.1:c.3_4insT"))
 
-    assert terms == ["missense_variant", "splice_region_variant"]
+    assert terms == ["stop_gained", "frameshift_variant", "splice_region_variant"]
 
 
 def test_a_refused_change_carries_its_description_and_the_refusal(mapper: weaver.VariantMapper) -> None:
@@ -83,3 +84,8 @@ def test_a_cis_allele_is_refused_as_one(mapper: weaver.VariantMapper) -> None:
 def test_a_genomic_description_is_a_value_error(mapper: weaver.VariantMapper) -> None:
     with pytest.raises(ValueError, match="coding description"):
         mapper.consequence_terms(weaver.parse("NC_T.1:g.12T>C"))
+
+
+def test_a_position_before_the_transcripts_first_base_is_a_validation_error(mapper: weaver.VariantMapper) -> None:
+    with pytest.raises(weaver.ValidationError, match="negative"):
+        mapper.consequence_terms(weaver.parse("NM_T.1:c.-1A>G"))

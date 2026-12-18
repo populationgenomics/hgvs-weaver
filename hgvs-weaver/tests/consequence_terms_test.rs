@@ -7,9 +7,11 @@
 
 mod support;
 
+use std::collections::BTreeMap;
+
 use hgvs_weaver::consequence::Refusal;
 use hgvs_weaver::coords::{GenomicPos, TranscriptPos};
-use hgvs_weaver::data::{CdsStart, ExonData, Strand, TranscriptData};
+use hgvs_weaver::data::{CdsStart, DataProvider, ExonData, Strand, TranscriptData};
 use hgvs_weaver::error::HgvsError;
 use hgvs_weaver::mapper::VariantMapper;
 use hgvs_weaver::parse_hgvs_variant;
@@ -20,8 +22,8 @@ use support::{exon, single_exon_transcript, transcript, Provider};
 /// 3'UTR of ten (c.*1 to c.*10). Three exons: c.-6 to c.7, c.8 to c.21 and
 /// c.22 to c.*10, so the codon `CTG` is split by the first intron.
 const RECORD: &str = "GGCACCATGAAACTGGCCTATCGCGAGCAGTAACCGTTGACAT";
-/// Forty bases each; `+1` to `+9` read `GTAAGTCCA` and `GTGAGTATC`, and `-1`
-/// back to `-18` read `GACATTTTCTCTTTTCCA` and `GACGTTTCTCTCTTTCCA`.
+/// Forty bases each; `+1` to `+12` read `GTAAGTCCATTC` and `GTGAGTATCCAG`,
+/// and `-1` back to `-18` read `GACATTTTCTCTTTTCCA` and `GACGTTTCTCTCTTTCCA`.
 const INTRON_1: &str = "GTAAGTCCATTCAGGACCATTGACCTTTTCTCTTTTACAG";
 const INTRON_2: &str = "GTGAGTATCCAGTCAGGACTTGACCTTTCTCTCTTTGCAG";
 /// The genome either side of the transcript: 5,010 bases.
@@ -40,11 +42,18 @@ fn revcomp(s: &str) -> String {
         .collect()
 }
 
+/// `length` bases in which no base equals its neighbour and none recurs four
+/// bases on, so that no deletion of one or of four of them can be shifted.
+fn flank(length: usize) -> String {
+    (0..length)
+        .map(|i| ['A', 'C', 'G', 'T'][(i + i / 4) % 4])
+        .collect()
+}
+
 /// Exon 1 at genome [5010, 5023), exon 2 at [5063, 5077), exon 3 at
 /// [5117, 5133), between two flanks of 5,010 bases.
 fn plus_genome() -> String {
-    let flank = "ACGT".repeat(FLANK_BASES / 4 + 1);
-    let flank = &flank[..FLANK_BASES];
+    let flank = flank(FLANK_BASES);
     format!(
         "{flank}{}{INTRON_1}{}{INTRON_2}{}{flank}",
         &RECORD[..13],
@@ -58,6 +67,14 @@ fn plus_exons() -> Vec<ExonData> {
         exon((0, 13), (5010, 5022), Strand::Plus),
         exon((13, 27), (5063, 5076), Strand::Plus),
         exon((27, 43), (5117, 5132), Strand::Plus),
+    ]
+}
+
+fn minus_exons() -> Vec<ExonData> {
+    vec![
+        exon((0, 13), (5120, 5132), Strand::Minus),
+        exon((13, 27), (5066, 5079), Strand::Minus),
+        exon((27, 43), (5010, 5025), Strand::Minus),
     ]
 }
 
@@ -77,150 +94,168 @@ fn with_exon_2(tx: (i32, i32), cigar: &str) -> Vec<ExonData> {
     ]
 }
 
-/// `NM_F.1` on the plus strand of `NC_000099.1`; `NM_R.1`, the same record on
-/// the minus strand of `NC_000098.1`, the other strand of the same genome;
-/// `NR_F.1`, the record as a non-coding transcript. `NM_GI.1` carries a base
-/// the genome lacks, c.15, in exon 2 (cigar `7=1I7=`); `NM_GD.1` lacks a
-/// genome base between c.14 and c.15 (cigar `7=1D6=`). `NM_LI.1` starts exon
-/// 2 with four bases the genome lacks, c.8 to c.11 (cigar `4I14=`), so c.12
-/// is the fifth base of the exon and the first of its genomic span.
-/// `NM_E1.1` is the record with c.8 as an exon of one base. `NM_INT.1` is
-/// `NM_F.1` with a first codon at which translation does not start.
-/// `NM_OPEN.1` is `NM_F.1` with a CDS open at its 3' end; `NM_U.1` is the record placed on no
-/// genome. `NM_020451.2` is SEPN1's record as one exon, whose codon 127,
-/// c.379 to c.381, is a selenocysteine `TGA`. `NM_RT.1` is one exon whose CDS,
-/// `ATG AAA TAG CTG GCC TAA`, reads through a `TAG`. `NM_NS.1` is one exon
-/// whose CDS is declared as `ATG AAA CTG GCC CCC`, with no stop codon.
-/// `NM_SF.1` is one exon whose CDS, `ATG AAA CTG AAC TAA`, is followed by
-/// `CTAA`.
+/// The record's three exons with an intron of thirteen bases and one of
+/// fourteen between them: exon 1 at [100, 113), exon 2 at [126, 140), exon 3
+/// at [154, 170).
+fn short_intron_genome() -> String {
+    format!(
+        "{}{}GTAAGTCTCTCAG{}GTAAGTCTTCTCAG{}{}",
+        flank(100),
+        &RECORD[..13],
+        &RECORD[13..27],
+        &RECORD[27..],
+        flank(100)
+    )
+}
+
+/// The transcripts of the cases below.
+///
+/// - `NM_F.1` is the record on the plus strand of `NC_000099.1`; `NM_R.1` is
+///   it on the minus strand of `NC_000098.1`, the other strand of the same
+///   genome; `NR_F.1` is it as a non-coding transcript.
+/// - Three records differ from the genome in exon 2 and keep a whole coding
+///   sequence. `NM_GI.1` carries three bases the genome lacks, c.15 to c.17
+///   (cigar `7=3I7=`), reading `... GCC TAC CCT CGC GAG CAG TAA`. `NM_GD.1`
+///   lacks three genome bases between c.14 and c.15 (cigar `7=3D4=`), reading
+///   `... GCC TAC GAG CAG TAA`. `NM_LI.1` starts exon 2 with three bases the
+///   genome lacks, c.8 to c.10 (cigar `3I14=`), reading `ATG AAA CCC CTG ...`,
+///   so c.11 is the fourth base of the exon and the first of its genomic
+///   span.
+/// - `NM_E1.1` is the record with c.8 as an exon of one base. `NM_S.1` is it
+///   on `NC_000097.1`, with an intron of thirteen bases and one of fourteen.
+/// - `NM_INT.1` is `NM_F.1` with a first codon at which translation does not
+///   start; `NM_OPEN.1` is it with a CDS open at its 3' end and `NM_OPEN5.1`
+///   with one open at its 5' end; `NM_NS3.1` is it with a CDS declared to end
+///   at `CAG`, c.24; `NM_U.1` is the record placed on no genome.
+/// - One-exon records, each on a genome with no bases around it:
+///   `NM_020451.2`, SEPN1's, whose codon 127, c.379 to c.381, is a
+///   selenocysteine `TGA`; `NM_RT.1`, `ATG AAA TAG CTG GCC TAA`, which reads
+///   through a `TAG`; `NM_NS.1`, declared as `ATG AAA CTG GCC CCC`, with no
+///   stop codon; `NM_SF.1`, `ATG AAA CTG AAC TAA` followed by `CTAA`;
+///   `NM_TT.1`, `GCC` then `ATG AAA TAT TAA` then `CCG`; `NM_K.1`, `GCCA` then
+///   `ATG AAA CTG TAA` then `CCG`; `NM_NOUTR.1`, `ATG AAA CTG GCC TAA` and
+///   nothing else. `NM_BADEND.1` and `NM_BADORD.1` are that record with a CDS
+///   declared past its last base, and one that ends before it starts.
 fn provider() -> Provider {
     let cds = Some((6, 32));
     let real = Provider::from_json_file("../tests/data/real_data.json");
     let sepn1 = real.sequences()["NM_020451.2"].len() as i32;
-    real.transcript(single_exon_transcript(
-        "NM_020451.2",
-        "NC_PLACEHOLDER.1",
-        0,
-        Strand::Plus,
-        55,
-        1827,
-        sepn1,
-    ))
-    .sequence("NC_000099.1", &plus_genome())
-    .sequence("NC_000098.1", &revcomp(&plus_genome()))
-    .sequence("NM_F.1", RECORD)
-    .sequence("NM_R.1", RECORD)
-    .sequence("NR_F.1", RECORD)
-    .sequence("NM_OPEN.1", RECORD)
-    .sequence("NM_U.1", RECORD)
-    .sequence("NM_GI.1", &format!("{}A{}", &RECORD[..20], &RECORD[20..]))
-    .sequence("NM_GD.1", &format!("{}{}", &RECORD[..20], &RECORD[21..]))
-    .sequence("NM_E1.1", RECORD)
-    .transcript(transcript(
-        "NM_E1.1",
-        "NC_000099.1",
-        Strand::Plus,
-        cds,
-        vec![
-            exon((0, 13), (5010, 5022), Strand::Plus),
-            exon((13, 14), (5063, 5063), Strand::Plus),
-            exon((14, 43), (5104, 5132), Strand::Plus),
-        ],
-    ))
-    .sequence("NM_INT.1", RECORD)
-    .transcript(
-        transcript("NM_INT.1", "NC_000099.1", Strand::Plus, cds, plus_exons())
-            .with_cds_start(CdsStart::Internal),
-    )
-    .sequence("NM_NS.1", "ATGAAACTGGCCCCCTAACCGTTG")
-    .transcript(single_exon_transcript(
-        "NM_NS.1",
-        "NC_PLACEHOLDER.1",
-        0,
-        Strand::Plus,
-        0,
-        14,
-        24,
-    ))
-    .sequence("NM_SF.1", "ATGAAACTGAACTAACTAACCG")
-    .transcript(single_exon_transcript(
-        "NM_SF.1",
-        "NC_PLACEHOLDER.1",
-        0,
-        Strand::Plus,
-        0,
-        14,
-        22,
-    ))
-    .sequence("NM_RT.1", "ATGAAATAGCTGGCCTAACCGTTG")
-    .transcript(single_exon_transcript(
-        "NM_RT.1",
-        "NC_PLACEHOLDER.1",
-        0,
-        Strand::Plus,
-        0,
-        17,
-        24,
-    ))
-    .sequence(
-        "NM_LI.1",
-        &format!("{}AAAA{}", &RECORD[..13], &RECORD[13..]),
-    )
-    .transcript(transcript(
-        "NM_LI.1",
-        "NC_000099.1",
-        Strand::Plus,
-        Some((6, 36)),
-        with_exon_2((13, 31), "4I14="),
-    ))
-    .transcript(transcript(
-        "NM_F.1",
-        "NC_000099.1",
-        Strand::Plus,
-        cds,
-        plus_exons(),
-    ))
-    .transcript(transcript(
-        "NM_R.1",
-        "NC_000098.1",
-        Strand::Minus,
-        cds,
-        vec![
-            exon((0, 13), (5120, 5132), Strand::Minus),
-            exon((13, 27), (5066, 5079), Strand::Minus),
-            exon((27, 43), (5010, 5025), Strand::Minus),
-        ],
-    ))
-    .transcript(transcript(
-        "NR_F.1",
-        "NC_000099.1",
-        Strand::Plus,
-        None,
-        plus_exons(),
-    ))
-    .transcript(
-        transcript("NM_OPEN.1", "NC_000099.1", Strand::Plus, cds, plus_exons())
-            .with_cds_end_open(true),
-    )
-    .transcript(TranscriptData::unplaced(
-        "NM_U.1",
-        "TEST",
-        cds.map(|(s, e)| (TranscriptPos(s), TranscriptPos(e))),
-    ))
-    .transcript(transcript(
-        "NM_GI.1",
-        "NC_000099.1",
-        Strand::Plus,
-        Some((6, 33)),
-        with_exon_2((13, 28), "7=1I7="),
-    ))
-    .transcript(transcript(
-        "NM_GD.1",
-        "NC_000099.1",
-        Strand::Plus,
-        Some((6, 31)),
-        with_exon_2((13, 26), "7=1D6="),
-    ))
+    let one_exon = |ac: &str, cds: (i32, i32), length: i32| {
+        single_exon_transcript(
+            ac,
+            "NC_PLACEHOLDER.1",
+            0,
+            Strand::Plus,
+            cds.0,
+            cds.1,
+            length,
+        )
+    };
+    let on_plus = |ac: &str, cds: Option<(i32, i32)>, exons: Vec<ExonData>| {
+        transcript(ac, "NC_000099.1", Strand::Plus, cds, exons)
+    };
+    real.sequence("NC_PLACEHOLDER.1", "")
+        .transcript(one_exon("NM_020451.2", (55, 1827), sepn1))
+        .sequence("NC_000099.1", &plus_genome())
+        .sequence("NC_000098.1", &revcomp(&plus_genome()))
+        .sequence("NC_000097.1", &short_intron_genome())
+        .sequence("NM_F.1", RECORD)
+        .transcript(on_plus("NM_F.1", cds, plus_exons()))
+        .sequence("NM_R.1", RECORD)
+        .transcript(transcript(
+            "NM_R.1",
+            "NC_000098.1",
+            Strand::Minus,
+            cds,
+            minus_exons(),
+        ))
+        .sequence("NR_F.1", RECORD)
+        .transcript(on_plus("NR_F.1", None, plus_exons()))
+        .sequence("NM_GI.1", &format!("{}CCC{}", &RECORD[..20], &RECORD[20..]))
+        .transcript(on_plus(
+            "NM_GI.1",
+            Some((6, 35)),
+            with_exon_2((13, 30), "7=3I7="),
+        ))
+        .sequence("NM_GD.1", &format!("{}{}", &RECORD[..20], &RECORD[23..]))
+        .transcript(on_plus(
+            "NM_GD.1",
+            Some((6, 29)),
+            with_exon_2((13, 24), "7=3D4="),
+        ))
+        .sequence("NM_LI.1", &format!("{}CCC{}", &RECORD[..13], &RECORD[13..]))
+        .transcript(on_plus(
+            "NM_LI.1",
+            Some((6, 35)),
+            with_exon_2((13, 30), "3I14="),
+        ))
+        .sequence("NM_E1.1", RECORD)
+        .transcript(on_plus(
+            "NM_E1.1",
+            cds,
+            vec![
+                exon((0, 13), (5010, 5022), Strand::Plus),
+                exon((13, 14), (5063, 5063), Strand::Plus),
+                exon((14, 43), (5104, 5132), Strand::Plus),
+            ],
+        ))
+        .sequence("NM_S.1", RECORD)
+        .transcript(transcript(
+            "NM_S.1",
+            "NC_000097.1",
+            Strand::Plus,
+            cds,
+            vec![
+                exon((0, 13), (100, 112), Strand::Plus),
+                exon((13, 27), (126, 139), Strand::Plus),
+                exon((27, 43), (154, 169), Strand::Plus),
+            ],
+        ))
+        .sequence("NM_INT.1", RECORD)
+        .transcript(on_plus("NM_INT.1", cds, plus_exons()).with_cds_start(CdsStart::Internal))
+        .sequence("NM_OPEN.1", RECORD)
+        .transcript(on_plus("NM_OPEN.1", cds, plus_exons()).with_cds_end_open(true))
+        .sequence("NM_OPEN5.1", RECORD)
+        .transcript(on_plus("NM_OPEN5.1", cds, plus_exons()).with_cds_start(CdsStart::Open))
+        .sequence("NM_NS3.1", RECORD)
+        .transcript(on_plus("NM_NS3.1", Some((6, 29)), plus_exons()))
+        .sequence("NM_U.1", RECORD)
+        .transcript(TranscriptData::unplaced(
+            "NM_U.1",
+            "TEST",
+            cds.map(|(s, e)| (TranscriptPos(s), TranscriptPos(e))),
+        ))
+        .sequence("NM_RT.1", "ATGAAATAGCTGGCCTAACCGTTG")
+        .transcript(one_exon("NM_RT.1", (0, 17), 24))
+        .sequence("NM_NS.1", "ATGAAACTGGCCCCCTAACCGTTG")
+        .transcript(one_exon("NM_NS.1", (0, 14), 24))
+        .sequence("NM_SF.1", "ATGAAACTGAACTAACTAACCG")
+        .transcript(one_exon("NM_SF.1", (0, 14), 22))
+        .sequence("NM_TT.1", "GCCATGAAATATTAACCG")
+        .transcript(one_exon("NM_TT.1", (3, 14), 18))
+        .sequence("NM_K.1", "GCCAATGAAACTGTAACCG")
+        .transcript(one_exon("NM_K.1", (4, 15), 19))
+        .sequence("NM_NOUTR.1", "ATGAAACTGGCCTAA")
+        .transcript(one_exon("NM_NOUTR.1", (0, 14), 15))
+        .sequence("NM_BADEND.1", "ATGAAACTGGCCTAA")
+        .transcript(one_exon("NM_BADEND.1", (0, 15), 15))
+        .sequence("NM_BADORD.1", "ATGAAACTGGCCTAA")
+        .transcript(one_exon("NM_BADORD.1", (9, 3), 15))
+}
+
+/// The terms of `description`, or the refusal's name, or `error: ` and the
+/// error.
+fn answer(mapper: &VariantMapper, description: &str) -> String {
+    let var = parse_hgvs_variant(description).unwrap_or_else(|e| panic!("{description}: {e}"));
+    match mapper.consequence_terms(&var) {
+        Ok(terms) => terms
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(","),
+        Err(HgvsError::NoConsequenceTerms { refusal, .. }) => format!("{refusal:?}"),
+        Err(e) => format!("error: {e}"),
+    }
 }
 
 fn terms(description: &str) -> Result<Vec<String>, HgvsError> {
@@ -274,6 +309,19 @@ has_the_terms! {
         "NM_F.1:c.13_14delinsGG" => ["missense_variant"];
     a_delins_that_writes_one_changed_base_among_kept_ones_is_read_at_that_base:
         "NM_F.1:c.14_19delinsGTCGCG" => ["missense_variant"];
+    a_delins_that_writes_the_stop_codon_back_between_two_changes_leaves_it:
+        "NM_F.1:c.24_*1delinsATAAT" =>
+            ["splice_region_variant", "synonymous_variant", "3_prime_UTR_variant"];
+    a_delins_over_an_exon_junction_that_writes_its_exon_bases_back_removes_the_intron:
+        "NM_F.1:c.6_8delinsACT" => [
+            "splice_acceptor_variant", "splice_donor_variant", "splice_donor_5th_base_variant",
+            "splice_polypyrimidine_tract_variant", "intron_variant"
+        ];
+    the_same_removal_written_as_a_deletion_of_the_intron:
+        "NM_F.1:c.7+1_8-1del" => [
+            "splice_acceptor_variant", "splice_donor_variant", "splice_donor_5th_base_variant",
+            "splice_polypyrimidine_tract_variant", "intron_variant"
+        ];
     a_selenocysteine_codon_made_a_stop_codon_is_stop_gained:
         "NM_020451.2:c.380G>A" => ["stop_gained"];
     a_selenocysteine_codon_made_another_residues_codon_is_missense:
@@ -290,17 +338,29 @@ has_the_terms! {
         "NM_F.1:c.-6G>A" => ["5_prime_UTR_variant"];
     the_last_bases_of_the_last_exon_are_beside_no_intron:
         "NM_F.1:c.*10T>C" => ["3_prime_UTR_variant"];
+    a_coding_sequence_that_ends_with_its_record_is_read:
+        "NM_NOUTR.1:c.5A>C" => ["missense_variant"];
 
     a_deletion_of_one_base_is_a_frameshift:
         "NM_F.1:c.14del" => ["frameshift_variant"];
+    a_deletion_in_a_run_of_one_base_is_read_at_its_last_base:
+        "NM_F.1:c.4del" => ["frameshift_variant", "splice_region_variant"];
+    the_same_deletion_written_at_the_runs_last_base:
+        "NM_F.1:c.6del" => ["frameshift_variant", "splice_region_variant"];
+    the_same_deletion_written_as_a_delins:
+        "NM_F.1:c.4_5delinsA" => ["frameshift_variant", "splice_region_variant"];
     a_frameshift_that_leaves_the_protein_as_it_was_is_still_a_frameshift:
         "NM_SF.1:c.9_12del" => ["frameshift_variant"];
+    a_frameshift_that_changes_the_last_residue_and_runs_through_the_stop:
+        "NM_F.1:c.23_26del" => ["frameshift_variant", "splice_region_variant"];
     a_frameshift_whose_first_changed_residue_is_a_stop_is_also_stop_gained:
         "NM_F.1:c.13_14insA" => ["stop_gained", "frameshift_variant"];
     a_deletion_of_a_codon_is_an_inframe_deletion:
         "NM_F.1:c.13_15del" => ["inframe_deletion"];
     a_deletion_of_three_bases_across_two_codons_is_an_inframe_deletion:
         "NM_F.1:c.14_16del" => ["inframe_deletion"];
+    a_deletion_of_the_last_codon_that_could_be_written_into_the_stop_codon:
+        "NM_TT.1:c.7_9del" => ["inframe_deletion"];
     an_insertion_of_a_codon_is_an_inframe_insertion:
         "NM_F.1:c.15_16insGGG" => ["inframe_insertion"];
     a_duplication_of_a_codon_is_an_inframe_insertion:
@@ -311,21 +371,31 @@ has_the_terms! {
         "NM_F.1:c.14_15insGGG" => ["stop_gained", "inframe_insertion"];
     a_delins_that_adds_a_codon_is_protein_altering:
         "NM_F.1:c.13_15delinsGGGAAA" => ["protein_altering_variant"];
-    a_duplication_of_an_exons_last_base_is_read_in_the_exon:
-        "NM_F.1:c.21dup" => ["frameshift_variant", "splice_region_variant"];
 
     a_deletion_inside_the_start_codon_is_start_lost:
         "NM_F.1:c.2del" => ["start_lost"];
     a_deletion_from_the_5_utr_into_the_start_codon_is_start_lost_in_the_5_utr:
         "NM_F.1:c.-2_2del" => ["start_lost", "5_prime_UTR_variant"];
-    an_insertion_before_the_start_codon_that_leaves_it_is_in_the_5_utr:
+    an_insertion_before_the_start_codon_is_in_the_5_utr:
         "NM_F.1:c.-1_1insGCC" => ["5_prime_UTR_variant"];
+    an_insertion_before_the_start_codon_that_starts_with_its_first_base:
+        "NM_F.1:c.-1_1insATA" => ["5_prime_UTR_variant"];
+    an_insertion_of_the_start_codons_first_base_before_it:
+        "NM_F.1:c.-1_1insA" => ["5_prime_UTR_variant"];
+    the_same_insertion_written_as_a_duplication_of_that_base:
+        "NM_F.1:c.1dup" => ["5_prime_UTR_variant"];
+    the_same_insertion_written_inside_the_start_codon:
+        "NM_F.1:c.1_2insA" => ["5_prime_UTR_variant"];
+    on_the_minus_strand_the_same_insertion_is_in_the_5_utr:
+        "NM_R.1:c.1dup" => ["5_prime_UTR_variant"];
+    a_deletion_of_the_base_before_a_start_codon_that_begins_with_the_same_base:
+        "NM_K.1:c.-1del" => ["5_prime_UTR_variant"];
+    a_duplication_of_the_base_before_a_start_codon_that_begins_with_the_same_base:
+        "NM_K.1:c.-1dup" => ["5_prime_UTR_variant"];
     a_deletion_before_the_start_codon_is_in_the_5_utr:
         "NM_F.1:c.-3_-1del" => ["5_prime_UTR_variant"];
     the_same_deletion_written_into_the_start_codon_is_in_the_5_utr:
         "NM_F.1:c.-2_1del" => ["5_prime_UTR_variant"];
-    an_insertion_before_the_start_codon_whose_3_prime_spelling_changes_it_is_start_lost:
-        "NM_F.1:c.-1_1insATA" => ["start_lost", "5_prime_UTR_variant"];
     a_deletion_inside_the_stop_codon_that_loses_it_is_stop_lost:
         "NM_F.1:c.26del" => ["stop_lost"];
     a_deletion_into_the_stop_codon_that_leaves_the_last_residue_is_stop_lost:
@@ -338,13 +408,15 @@ has_the_terms! {
         "NM_F.1:c.24_25insTGG" => ["inframe_insertion"];
     the_same_codon_written_inside_the_stop_codon_is_an_inframe_insertion:
         "NM_F.1:c.25_26insGGT" => ["inframe_insertion"];
-    an_insertion_inside_the_stop_codon_that_keeps_it_is_stop_retained:
-        "NM_F.1:c.26_27insA" => ["stop_retained_variant"];
+    an_insertion_that_makes_the_stop_codon_another_stop_codon_is_stop_retained:
+        "NM_F.1:c.25_26insAG" => ["stop_retained_variant"];
     a_deletion_from_the_stop_codon_into_the_3_utr_is_stop_lost_in_the_3_utr:
         "NM_F.1:c.26_*2del" => ["stop_lost", "3_prime_UTR_variant"];
     an_insertion_after_the_stop_codon_is_in_the_3_utr:
         "NM_F.1:c.27_*1insA" => ["3_prime_UTR_variant"];
-    a_duplication_of_the_stop_codons_last_base_is_in_the_3_utr:
+    the_same_insertion_written_inside_the_stop_codon_is_in_the_3_utr:
+        "NM_F.1:c.26_27insA" => ["3_prime_UTR_variant"];
+    the_same_insertion_written_as_a_duplication_of_the_stop_codons_last_base:
         "NM_F.1:c.27dup" => ["3_prime_UTR_variant"];
 
     a_change_in_the_5_utr_is_a_5_prime_utr_variant:
@@ -389,29 +461,33 @@ has_the_terms! {
     the_eighteenth_last_base_of_an_intron_is_only_intronic:
         "NM_F.1:c.8-18A>G" => ["intron_variant"];
     a_deletion_over_the_donor_and_the_fifth_base_has_both_terms:
-        "NM_F.1:c.7+2_7+5del" =>
+        "NM_F.1:c.7+2_7+6del" =>
             ["splice_donor_variant", "splice_donor_5th_base_variant", "intron_variant"];
     an_insertion_between_the_two_donor_bases_is_the_splice_donor:
         "NM_F.1:c.7+1_7+2insA" => ["splice_donor_variant"];
     an_insertion_after_the_two_donor_bases_is_in_the_splice_region:
-        "NM_F.1:c.7+2_7+3insA" => ["splice_region_variant", "intron_variant"];
+        "NM_F.1:c.7+2_7+3insC" => ["splice_region_variant", "intron_variant"];
     an_insertion_inside_the_donor_region:
-        "NM_F.1:c.7+4_7+5insA" => ["splice_donor_region_variant", "intron_variant"];
+        "NM_F.1:c.7+4_7+5insC" => ["splice_donor_region_variant", "intron_variant"];
     an_insertion_before_the_two_acceptor_bases_is_in_the_splice_region:
-        "NM_F.1:c.8-3_8-2insA" =>
+        "NM_F.1:c.8-3_8-2insT" =>
             ["splice_region_variant", "splice_polypyrimidine_tract_variant", "intron_variant"];
     an_insertion_between_the_two_acceptor_bases_is_the_splice_acceptor:
-        "NM_F.1:c.8-2_8-1insA" => ["splice_acceptor_variant"];
-    a_duplication_in_an_intron_is_the_insertion_after_its_last_base:
-        "NM_F.1:c.7+1_7+2dup" => ["splice_region_variant", "intron_variant"];
+        "NM_F.1:c.8-2_8-1insC" => ["splice_acceptor_variant"];
+    a_duplication_in_an_intron_whose_every_position_is_only_intronic:
+        "NM_F.1:c.7+9_7+10dup" => ["intron_variant"];
     a_delins_in_an_intron_is_read_at_the_base_it_changes:
         "NM_F.1:c.7+1_7+3delinsGTC" => ["splice_donor_region_variant", "intron_variant"];
+    a_delins_in_an_intron_that_writes_the_fifth_base_back_leaves_it:
+        "NM_F.1:c.7+4_7+6delinsCGC" => ["splice_donor_region_variant", "intron_variant"];
     an_inversion_in_an_intron_is_read_at_the_base_it_changes:
         "NM_F.1:c.7+2_7+4inv" => ["splice_donor_region_variant", "intron_variant"];
     an_intron_of_a_non_coding_transcript:
         "NR_F.1:n.13+9A>G" => ["intron_variant", "non_coding_transcript_variant"];
     a_splice_donor_of_a_non_coding_transcript:
         "NR_F.1:n.13+1G>A" => ["splice_donor_variant", "non_coding_transcript_variant"];
+    an_intron_of_fourteen_bases_is_read_from_both_its_ends:
+        "NM_S.1:c.21+1G>A" => ["splice_donor_variant", "splice_polypyrimidine_tract_variant"];
 
     a_change_before_the_transcript_is_upstream:
         "NM_F.1:c.-6-100del" => ["upstream_gene_variant"];
@@ -437,11 +513,37 @@ has_the_terms! {
     on_the_minus_strand_the_ninth_last_base_of_an_intron_is_in_the_tract:
         "NM_R.1:c.8-9C>T" => ["splice_polypyrimidine_tract_variant", "intron_variant"];
     on_the_minus_strand_an_insertion_after_the_two_donor_bases_is_in_the_splice_region:
-        "NM_R.1:c.7+2_7+3insA" => ["splice_region_variant", "intron_variant"];
+        "NM_R.1:c.7+2_7+3insC" => ["splice_region_variant", "intron_variant"];
+    on_the_minus_strand_a_delins_in_an_intron_is_read_at_the_base_it_changes:
+        "NM_R.1:c.7+1_7+3delinsGTC" => ["splice_donor_region_variant", "intron_variant"];
     on_the_minus_strand_a_change_before_the_transcript_is_upstream:
         "NM_R.1:c.-6-100del" => ["upstream_gene_variant"];
     on_the_minus_strand_a_change_after_the_transcript_is_downstream:
         "NM_R.1:c.*10+100del" => ["downstream_gene_variant"];
+
+    an_intron_of_a_transcript_whose_cds_is_open_at_an_end:
+        "NM_OPEN.1:c.7+1G>A" => ["splice_donor_variant"];
+    the_5_utr_of_a_transcript_whose_cds_is_open_at_its_other_end:
+        "NM_OPEN.1:c.-3A>G" => ["5_prime_UTR_variant"];
+    the_flank_of_a_transcript_whose_cds_is_open_at_an_end:
+        "NM_OPEN.1:c.-6-100del" => ["upstream_gene_variant"];
+    the_3_utr_of_a_transcript_whose_cds_is_open_at_its_other_end:
+        "NM_OPEN5.1:c.*5T>C" => ["3_prime_UTR_variant"];
+    the_5_utr_of_a_transcript_whose_cds_has_no_stop_codon:
+        "NM_NS3.1:c.-3A>G" => ["5_prime_UTR_variant"];
+    an_intron_of_a_transcript_whose_cds_has_no_stop_codon:
+        "NM_NS3.1:c.7+1G>A" => ["splice_donor_variant"];
+
+    a_base_of_an_exon_that_carries_bases_the_genome_lacks:
+        "NM_GI.1:c.12C>T" => ["synonymous_variant"];
+    a_base_of_an_exon_that_lacks_bases_of_the_genome:
+        "NM_GD.1:c.12C>T" => ["synonymous_variant"];
+    a_base_of_an_exon_that_starts_with_bases_the_genome_lacks:
+        "NM_LI.1:c.17A>G" => ["missense_variant"];
+    a_base_before_bases_the_genome_lacks:
+        "NM_GI.1:c.14A>G" => ["missense_variant"];
+    the_same_change_written_as_a_delins_that_writes_such_a_base_back:
+        "NM_GI.1:c.14_15delinsGC" => ["missense_variant"];
 }
 
 is_refused! {
@@ -451,8 +553,28 @@ is_refused! {
         "NM_F.1:c.8-2_9del" => AcrossExonBorder;
     an_insertion_between_an_exons_last_base_and_the_intron:
         "NM_F.1:c.7_7+1insA" => AcrossExonBorder;
+    the_same_insertion_written_as_a_delins_of_the_exons_last_base:
+        "NM_F.1:c.7delinsCA" => AcrossExonBorder;
     an_insertion_between_the_last_base_of_one_exon_and_the_first_of_the_next:
         "NM_F.1:c.7_8insA" => AcrossExonBorder;
+    an_insertion_before_an_exons_first_base_written_as_a_delins_of_it:
+        "NM_F.1:c.8delinsAT" => AcrossExonBorder;
+    a_duplication_of_an_exons_last_base:
+        "NM_F.1:c.7dup" => AcrossExonBorder;
+    a_duplication_of_an_exons_last_base_that_the_intron_starts_with:
+        "NM_F.1:c.21dup" => AcrossExonBorder;
+    the_same_duplication_written_on_the_introns_first_base:
+        "NM_F.1:c.21+1dup" => AcrossExonBorder;
+    an_insertion_of_the_introns_first_base_at_the_border:
+        "NM_F.1:c.7_7+1insG" => AcrossExonBorder;
+    the_same_insertion_written_as_a_duplication_of_the_introns_first_base:
+        "NM_F.1:c.7+1dup" => AcrossExonBorder;
+    an_insertion_of_the_introns_last_base_before_it:
+        "NM_F.1:c.8-2_8-1insG" => AcrossExonBorder;
+    the_same_insertion_written_as_a_duplication_of_the_introns_last_base:
+        "NM_F.1:c.8-1dup" => AcrossExonBorder;
+    a_deletion_of_an_exons_last_base_that_the_intron_starts_with:
+        "NM_F.1:c.21del" => AcrossExonBorder;
     a_deletion_of_bases_of_two_exons:
         "NM_F.1:c.5_9del" => AcrossExonBorder;
     a_delins_over_an_exon_junction_whatever_bases_it_writes_back:
@@ -461,42 +583,64 @@ is_refused! {
         "NM_F.1:c.*10dup" => AcrossExonBorder;
     a_duplication_of_a_whole_exon_and_bases_beside_it:
         "NM_F.1:c.7_22dup" => AcrossExonBorder;
-    a_duplication_of_an_introns_last_bases_lands_on_the_border:
+    a_duplication_of_an_introns_first_two_bases:
+        "NM_F.1:c.7+1_7+2dup" => AcrossExonBorder;
+    a_duplication_of_an_introns_last_bases:
         "NM_F.1:c.8-3_8-1dup" => AcrossExonBorder;
     a_deletion_of_exactly_one_exon:
         "NM_F.1:c.8_21del" => WholeExon;
     a_deletion_from_one_intron_to_the_next:
         "NM_F.1:c.7+5_22-5del" => WholeExon;
+    a_change_in_an_intron_of_thirteen_bases:
+        "NM_S.1:c.7+1G>A" => ShortIntron;
+    a_change_in_the_exon_bases_before_an_intron_of_thirteen_bases:
+        "NM_S.1:c.6A>C" => ShortIntron;
+    a_change_in_the_exon_bases_after_an_intron_of_thirteen_bases:
+        "NM_S.1:c.9G>A" => ShortIntron;
+    a_deletion_in_an_intron_that_could_be_written_on_the_donor_or_past_it:
+        "NM_F.1:c.7+2_7+5del" => PositionsDiffer;
+    an_insertion_in_an_intron_that_could_be_written_in_two_windows:
+        "NM_F.1:c.7+2_7+3insA" => PositionsDiffer;
+    an_insertion_that_could_be_written_5000_or_5001_bases_before_the_transcript:
+        "NM_F.1:c.-6-5001_-6-5000insA" => PositionsDiffer;
     a_delins_from_the_5_utr_that_leaves_the_start_codon_and_changes_a_coding_base:
         "NM_F.1:c.-3_7delinsTCCATGAAAT" => AcrossStartCodon;
     a_deletion_from_the_5_utr_into_a_first_codon_that_does_not_initiate:
         "NM_INT.1:c.-2_2del" => AcrossStartCodon;
-    a_deletion_that_changes_the_last_residue_and_reaches_the_stop_codon:
-        "NM_F.1:c.23_26del" => AcrossStopCodon;
+    a_deletion_in_frame_that_changes_the_last_residue_and_loses_the_stop:
+        "NM_F.1:c.22_27del" => AcrossStopCodon;
     a_delins_of_as_many_bases_that_changes_the_last_residue_and_loses_the_stop:
         "NM_F.1:c.23_25delinsTTC" => AcrossStopCodon;
-    a_cds_declared_to_end_at_a_codon_that_is_not_a_stop:
-        "NM_NS.1:c.10G>A" => NoStopCodon;
     a_base_the_genome_lacks:
-        "NM_GI.1:c.15A>G" => AlignmentGap;
-    a_deletion_either_side_of_a_base_the_transcript_lacks:
+        "NM_GI.1:c.15C>G" => AlignmentGap;
+    a_deletion_either_side_of_bases_the_transcript_lacks:
         "NM_GD.1:c.14_15del" => AlignmentGap;
-    an_insertion_written_over_a_base_the_genome_lacks:
-        "NM_GI.1:c.14_16insA" => AlignmentGap;
+    an_insertion_written_over_bases_the_genome_lacks:
+        "NM_GI.1:c.14_18insA" => AlignmentGap;
     a_base_beside_an_exon_border_on_the_genome_and_not_on_the_record:
-        "NM_LI.1:c.12T>C" => AlignmentGap;
-    a_transcript_whose_cds_is_open_at_an_end:
+        "NM_LI.1:c.11T>C" => AlignmentGap;
+    a_coding_change_where_the_reference_reads_through_a_stop_that_is_not_tga:
+        "NM_RT.1:c.4A>G" => ReadThroughStop;
+    a_coding_change_on_a_cds_open_at_an_end:
         "NM_OPEN.1:c.14A>G" => OpenCds;
     a_position_numbered_from_the_open_end_of_a_cds:
         "NM_OPEN.1:c.*5T>C" => OpenCds;
-    a_coding_change_where_the_reference_reads_through_a_stop_that_is_not_tga:
-        "NM_RT.1:c.4A>G" => ReadThroughStop;
+    a_position_numbered_from_the_open_start_of_a_cds:
+        "NM_OPEN5.1:c.14A>G" => OpenCds;
+    an_intronic_position_numbered_from_the_open_start_of_a_cds:
+        "NM_OPEN5.1:c.7+1G>A" => OpenCds;
+    a_change_before_a_first_codon_that_does_not_initiate:
+        "NM_INT.1:c.-1_1insGCC" => OpenCds;
+    a_coding_change_on_a_cds_declared_to_end_at_a_codon_that_is_not_a_stop:
+        "NM_NS.1:c.10G>A" => NoStopCodon;
+    a_change_after_a_cds_declared_to_end_at_a_codon_that_is_not_a_stop:
+        "NM_NS3.1:c.*5C>G" => NoStopCodon;
     a_change_5001_bases_before_the_transcript:
         "NM_F.1:c.-6-5001del" => BeyondFlank;
     a_change_5001_bases_after_the_transcript:
         "NM_F.1:c.*10+5001del" => BeyondFlank;
     an_insertion_with_a_base_5001_before_the_transcript_beside_it:
-        "NM_F.1:c.-6-5001_-6-5000insA" => BeyondFlank;
+        "NM_F.1:c.-6-5001_-6-5000insC" => BeyondFlank;
     a_cis_allele:
         "NM_F.1:c.[14A>G;15T>C]" => CisAllele;
 }
@@ -549,13 +693,33 @@ is_not_read! {
         "NM_F.1:c.13TAT[3]" => "written bases";
 }
 
-#[test]
-fn an_insertion_between_bases_that_are_not_neighbours_is_a_validation_error() {
-    let result = terms("NM_F.1:c.13_15insA");
-    assert!(
-        matches!(&result, Err(HgvsError::ValidationError(m)) if m.contains("not neighbours")),
-        "{result:?}"
-    );
+/// One test per case: a description or a transcript model that is wrong, for
+/// the reason the message gives.
+macro_rules! is_a_validation_error {
+    ($($name:ident: $hgvs:literal => $why:literal;)*) => {$(
+        #[test]
+        fn $name() {
+            match terms($hgvs) {
+                Err(HgvsError::ValidationError(message)) => {
+                    assert!(message.contains($why), "{message}");
+                }
+                other => panic!("{}: {other:?}", $hgvs),
+            }
+        }
+    )*};
+}
+
+is_a_validation_error! {
+    an_insertion_between_bases_that_are_not_neighbours:
+        "NM_F.1:c.13_15insA" => "not neighbours";
+    a_position_too_large_to_count_from_the_start_codon:
+        "NM_F.1:c.2147483647A>T" => "past the end of any sequence";
+    a_position_too_large_to_count_from_the_stop_codon:
+        "NM_F.1:c.*2147483647A>T" => "past the end of any sequence";
+    a_cds_declared_past_the_last_base_of_its_record:
+        "NM_BADEND.1:c.5A>C" => "does not lie in its record";
+    a_cds_declared_to_end_before_it_starts:
+        "NM_BADORD.1:c.1G>A" => "does not lie in its record";
 }
 
 #[test]
@@ -663,6 +827,7 @@ fn coding_position(n: i32, cds: (i32, i32)) -> String {
 }
 
 /// Every substitution over the coding sequence of the synthetic record, on
+/// Every substitution over the coding sequence of the synthetic record, on
 /// either strand, against the codon table above.
 #[test]
 fn every_coding_substitution_of_the_synthetic_record_has_its_codons_term() {
@@ -678,15 +843,12 @@ fn every_coding_substitution_of_the_synthetic_record_has_its_codons_term() {
             for alt in "ACGT".chars().filter(|&alt| alt != was) {
                 let description = format!("{accession}:c.{}{was}>{alt}", at + 1);
                 let expected =
-                    with_splice_region(substitution_term(cds, at, alt), beside_an_intron(at + 1));
-                let var = parse_hgvs_variant(&description).unwrap();
-                let actual: Vec<String> = match mapper.consequence_terms(&var) {
-                    Ok(terms) => terms.iter().map(ToString::to_string).collect(),
-                    Err(e) => vec![format!("error: {e}")],
-                };
+                    with_splice_region(substitution_term(cds, at, alt), beside_an_intron(at + 1))
+                        .join(",");
+                let actual = answer(&mapper, &description);
                 checked += 1;
                 if actual != expected {
-                    failures.push(format!("{description}: {actual:?}, expected {expected:?}"));
+                    failures.push(format!("{description}: {actual}, expected {expected}"));
                 }
             }
         }
@@ -696,160 +858,450 @@ fn every_coding_substitution_of_the_synthetic_record_has_its_codons_term() {
 }
 
 const REAL: &str = "../tests/data/projection_reference_real.json";
+const REAL_MINUS: &str = "../tests/data/minus_strand_reference_real.json";
 /// SHANK3, on the plus strand of chromosome 22: 23 exons, a CDS of 1,807
 /// codons, and 39 bases at the end of exon 11 that GRCh38 lacks.
 const SHANK3: &str = "NM_001372044.2";
+/// SHANK3's record on the other strand of the same window of chromosome 22
+/// turned round: a transcript of the minus strand with bases its genome lacks.
+const SHANK3_TURNED: &str = "NM_TURNED.1";
+/// HBB, on the minus strand of chromosome 11: three exons and a CDS of 148
+/// codons, each exon aligned to the genome base for base.
+const HBB: &str = "NM_000518.5";
 
-/// What the fixture says of SHANK3: its exons as transcript and genome
-/// indices, its CDS, and the transcript indices the genome lacks.
-struct Shank3 {
-    exons: Vec<((i32, i32), (i32, i32))>,
+/// What a fixture says of a gene: its exons, its CDS as transcript indices,
+/// its record, and the genome it is placed on.
+struct Gene {
+    accession: String,
+    strand: Strand,
+    exons: Vec<ExonData>,
     cds: (i32, i32),
-    genome_lacks: std::ops::Range<i32>,
     record: String,
+    genome_accession: String,
     genome: String,
 }
 
-fn shank3() -> Shank3 {
+impl Gene {
+    fn read(fixture: &str, accession: &str) -> Gene {
+        let hdp = Provider::from_json_file(fixture);
+        let model = hdp.get_transcript(accession, None).expect("a transcript");
+        let placed = model.placed().expect("a placement");
+        let index = |at: Option<TranscriptPos>| at.expect("a CDS").0;
+        Gene {
+            accession: accession.to_string(),
+            strand: placed.strand,
+            exons: placed.exons.clone(),
+            cds: (index(model.cds_start_index), index(model.cds_end_index)),
+            record: hdp.sequences()[accession].clone(),
+            genome_accession: placed.reference_accession.clone(),
+            genome: hdp.sequences()[&placed.reference_accession].clone(),
+        }
+    }
+
+    /// The gene's record as `accession`, on the other strand of its genome
+    /// turned round, `genome_accession`.
+    fn turned(&self, accession: &str, genome_accession: &str) -> Gene {
+        let length = self.genome.len() as i32;
+        let strand = match self.strand {
+            Strand::Plus => Strand::Minus,
+            Strand::Minus => Strand::Plus,
+        };
+        Gene {
+            accession: accession.to_string(),
+            strand,
+            exons: self
+                .exons
+                .iter()
+                .map(|e| {
+                    ExonData::new(
+                        e.transcript_start,
+                        e.transcript_end,
+                        GenomicPos(length - 1 - e.reference_end.0),
+                        GenomicPos(length - 1 - e.reference_start.0),
+                        strand,
+                        e.cigar.as_str(),
+                    )
+                })
+                .collect(),
+            cds: self.cds,
+            record: self.record.clone(),
+            genome_accession: genome_accession.to_string(),
+            genome: revcomp(&self.genome),
+        }
+    }
+
+    fn provider(&self) -> Provider {
+        Provider::new()
+            .sequence(&self.genome_accession, &self.genome)
+            .sequence(&self.accession, &self.record)
+            .transcript(transcript(
+                &self.accession,
+                &self.genome_accession,
+                self.strand,
+                Some(self.cds),
+                self.exons.clone(),
+            ))
+    }
+
+    /// The base, on the transcript's strand, `offset` bases into an intron:
+    /// after the last base of exon `exon` for a positive offset, before its
+    /// first base for a negative one.
+    fn intron_base(&self, exon: usize, offset: i32) -> char {
+        let (first, last) = (
+            self.exons[exon].reference_start.0,
+            self.exons[exon].reference_end.0,
+        );
+        let g = match (self.strand, offset > 0) {
+            (Strand::Plus, true) => last + offset,
+            (Strand::Plus, false) => first + offset,
+            (Strand::Minus, true) => first - offset,
+            (Strand::Minus, false) => last - offset,
+        };
+        let base = &self.genome[g as usize..=g as usize];
+        match self.strand {
+            Strand::Plus => base.to_string(),
+            Strand::Minus => revcomp(base),
+        }
+        .chars()
+        .next()
+        .expect("a base")
+    }
+}
+
+/// The transcript indices of SHANK3's record that the genome lacks.
+fn shank3_bases_the_genome_lacks() -> std::ops::Range<i32> {
     let text = std::fs::read_to_string(REAL).expect("fixture");
     let fixture: serde_json::Value = serde_json::from_str(&text).expect("fixture JSON");
-    let index = |v: &serde_json::Value| v.as_i64().expect("an index") as i32;
-    let model = &fixture["transcripts"][SHANK3];
     let lacks = &fixture["discrepancies"][SHANK3]["transcript_only"];
     assert_eq!(
         lacks.as_array().map(Vec::len),
         Some(1),
         "one run of bases the genome lacks"
     );
+    let index = |v: &serde_json::Value| v.as_i64().expect("an index") as i32;
     let start = index(&lacks[0]["transcript_index_start"]);
-    Shank3 {
-        exons: model["exons"]
-            .as_array()
-            .expect("exons")
-            .iter()
-            .map(|e| {
-                (
-                    (index(&e["transcript_start"]), index(&e["transcript_end"])),
-                    (index(&e["reference_start"]), index(&e["reference_end"])),
-                )
-            })
-            .collect(),
-        cds: (
-            index(&model["cds_start_index"]),
-            index(&model["cds_end_index"]),
-        ),
-        genome_lacks: start..start + index(&lacks[0]["length"]),
-        record: fixture["sequences"][SHANK3]
-            .as_str()
-            .expect("record")
-            .to_string(),
-        genome: fixture["sequences"]["NC_000022.11"]
-            .as_str()
-            .expect("genome")
-            .to_string(),
-    }
+    start..start + index(&lacks[0]["length"])
 }
 
-/// Every substitution over SHANK3's coding sequence against the codon table
-/// above and the exon table of the fixture. One at a base the genome lacks is
-/// refused, and so is one at the three bases before those: the genome's exon
-/// ends there, and the record's 39 bases later.
-#[test]
-fn every_coding_substitution_of_shank3_has_its_codons_term() {
-    let hdp = Provider::from_json_file(REAL);
+/// Every substitution over the coding sequence of `gene`, against the codon
+/// table above and the gene's exon table: how many are answered, how many
+/// refused, and each that differs. One at a base of `genome_lacks` is refused
+/// as an alignment gap, and so is one at the three bases before those: the
+/// genome's exon ends there, and the record's some bases later.
+fn coding_substitutions(
+    gene: &Gene,
+    genome_lacks: std::ops::Range<i32>,
+) -> (usize, usize, Vec<String>) {
+    let hdp = gene.provider();
     let mapper = VariantMapper::new(&hdp);
-    let gene = shank3();
     let cds = &gene.record[gene.cds.0 as usize..=gene.cds.1 as usize];
-    assert_eq!(cds.len(), 3 * 1807);
     let last = gene.exons.len() - 1;
     let beside_an_intron = |n: i32| {
-        gene.exons
-            .iter()
-            .enumerate()
-            .any(|(i, &((start, end), _))| {
-                (i > 0 && (start..start + 3).contains(&n))
-                    || (i < last && (end - 3..end).contains(&n))
-            })
+        gene.exons.iter().enumerate().any(|(i, e)| {
+            let (start, end) = (e.transcript_start.0, e.transcript_end.0);
+            (i > 0 && (start..start + 3).contains(&n)) || (i < last && (end - 3..end).contains(&n))
+        })
     };
     let mut failures = Vec::new();
     let (mut answered, mut refused) = (0, 0);
     for (at, was) in cds.char_indices() {
         let n = gene.cds.0 + at as i32;
         for alt in "ACGT".chars().filter(|&alt| alt != was) {
-            let description = format!("{SHANK3}:c.{}{was}>{alt}", at + 1);
-            let var = parse_hgvs_variant(&description).unwrap();
-            let actual = mapper.consequence_terms(&var);
-            if (gene.genome_lacks.start - 3..gene.genome_lacks.end).contains(&n) {
+            let description = format!("{}:c.{}{was}>{alt}", gene.accession, at + 1);
+            let actual = answer(&mapper, &description);
+            let expected = if (genome_lacks.start - 3..genome_lacks.end).contains(&n) {
                 refused += 1;
-                if !matches!(
-                    actual,
-                    Err(HgvsError::NoConsequenceTerms {
-                        refusal: Refusal::AlignmentGap,
-                        ..
-                    })
-                ) {
-                    failures.push(format!("{description}: {actual:?}, expected a refusal"));
-                }
-                continue;
-            }
-            answered += 1;
-            let expected = with_splice_region(substitution_term(cds, at, alt), beside_an_intron(n));
-            let actual: Vec<String> = match actual {
-                Ok(terms) => terms.iter().map(ToString::to_string).collect(),
-                Err(e) => vec![format!("error: {e}")],
+                "AlignmentGap".to_string()
+            } else {
+                answered += 1;
+                with_splice_region(substitution_term(cds, at, alt), beside_an_intron(n)).join(",")
             };
             if actual != expected {
-                failures.push(format!("{description}: {actual:?}, expected {expected:?}"));
+                failures.push(format!("{description}: {actual}, expected {expected}"));
             }
         }
     }
+    (answered, refused, failures)
+}
+
+#[test]
+fn every_coding_substitution_of_shank3_has_its_codons_term() {
+    let gene = Gene::read(REAL, SHANK3);
+    let (answered, refused, failures) =
+        coding_substitutions(&gene, shank3_bases_the_genome_lacks());
     assert_eq!((answered, refused), (3 * (5421 - 42), 3 * 42));
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 
-/// Every substitution in the first and last 25 bases of each SHANK3 intron
-/// against Ensembl's windows.
 #[test]
-fn every_substitution_beside_a_shank3_exon_has_its_windows_terms() {
-    let hdp = Provider::from_json_file(REAL);
+fn every_coding_substitution_of_shank3_turned_to_the_minus_strand_has_its_codons_term() {
+    let gene = Gene::read(REAL, SHANK3).turned(SHANK3_TURNED, "NC_000096.1");
+    let (answered, refused, failures) =
+        coding_substitutions(&gene, shank3_bases_the_genome_lacks());
+    assert_eq!((answered, refused), (3 * (5421 - 42), 3 * 42));
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+#[test]
+fn every_coding_substitution_of_hbb_on_the_minus_strand_has_its_codons_term() {
+    let gene = Gene::read(REAL_MINUS, HBB);
+    assert_eq!(gene.strand, Strand::Minus);
+    let (answered, refused, failures) = coding_substitutions(&gene, 0..0);
+    assert_eq!((answered, refused), (3 * 444, 0));
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+/// Every substitution in the first and last 25 bases of each intron of
+/// `gene`, against Ensembl's windows: how many were checked, and each that
+/// differs.
+fn substitutions_beside_exons(gene: &Gene) -> (usize, Vec<String>) {
+    let hdp = gene.provider();
     let mapper = VariantMapper::new(&hdp);
-    let gene = shank3();
     let mut failures = Vec::new();
     let mut checked = 0;
-    for pair in gene.exons.windows(2) {
-        let ((_, donor_end), (_, donor_last)) = pair[0];
-        let ((acceptor_start, _), (acceptor_first, _)) = pair[1];
-        assert!(
-            acceptor_first - donor_last > 60,
-            "an intron of sixty bases or more"
-        );
+    for donor in 0..gene.exons.len() - 1 {
+        let acceptor = donor + 1;
+        let between = (gene.exons[acceptor].reference_start.0 - gene.exons[donor].reference_end.0)
+            .max(gene.exons[donor].reference_start.0 - gene.exons[acceptor].reference_end.0);
+        assert!(between > 60, "an intron of sixty bases or more");
         for offset in (1..=25).chain(-25..=-1) {
-            let (border, g) = if offset > 0 {
-                (donor_end - 1, donor_last + offset)
+            let (exon, border) = if offset > 0 {
+                (donor, gene.exons[donor].transcript_end.0 - 1)
             } else {
-                (acceptor_start, acceptor_first + offset)
+                (acceptor, gene.exons[acceptor].transcript_start.0)
             };
-            let was = gene.genome.as_bytes()[g as usize] as char;
+            let was = gene.intron_base(exon, offset);
             for alt in "ACGT".chars().filter(|&alt| alt != was) {
                 let description = format!(
-                    "{SHANK3}:c.{}{offset:+}{was}>{alt}",
+                    "{}:c.{}{offset:+}{was}>{alt}",
+                    gene.accession,
                     coding_position(border, gene.cds)
                 );
-                let var = parse_hgvs_variant(&description).unwrap();
-                let actual: Vec<String> = match mapper.consequence_terms(&var) {
-                    Ok(terms) => terms.iter().map(ToString::to_string).collect(),
-                    Err(e) => vec![format!("error: {e}")],
-                };
+                let expected = intron_substitution_terms(offset).join(",");
+                let actual = answer(&mapper, &description);
                 checked += 1;
-                if actual != intron_substitution_terms(offset) {
-                    failures.push(format!(
-                        "{description}: {actual:?}, expected {:?}",
-                        intron_substitution_terms(offset)
-                    ));
+                if actual != expected {
+                    failures.push(format!("{description}: {actual}, expected {expected}"));
                 }
             }
         }
     }
+    (checked, failures)
+}
+
+#[test]
+fn every_substitution_beside_a_shank3_exon_has_its_windows_terms() {
+    let (checked, failures) = substitutions_beside_exons(&Gene::read(REAL, SHANK3));
     assert_eq!(checked, 22 * 50 * 3);
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+#[test]
+fn every_substitution_beside_an_exon_of_shank3_turned_to_the_minus_strand_has_its_windows_terms() {
+    let gene = Gene::read(REAL, SHANK3).turned(SHANK3_TURNED, "NC_000096.1");
+    let (checked, failures) = substitutions_beside_exons(&gene);
+    assert_eq!(checked, 22 * 50 * 3);
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+#[test]
+fn every_substitution_beside_an_hbb_exon_on_the_minus_strand_has_its_windows_terms() {
+    let gene = Gene::read(REAL_MINUS, HBB);
+    assert_eq!(gene.strand, Strand::Minus);
+    let (checked, failures) = substitutions_beside_exons(&gene);
+    assert_eq!(checked, 2 * 50 * 3);
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+/// The `c.` position on `NM_F.1` of the base at index `g` of its genome.
+fn position_on_f(g: usize) -> String {
+    match g {
+        ..=5009 => format!("-6-{}", 5010 - g),
+        5010..=5015 => format!("-{}", 5016 - g),
+        5016..=5022 => format!("{}", g - 5015),
+        5023..=5042 => format!("7+{}", g - 5022),
+        5043..=5062 => format!("8-{}", 5063 - g),
+        5063..=5076 => format!("{}", g - 5055),
+        5077..=5096 => format!("21+{}", g - 5076),
+        5097..=5116 => format!("22-{}", 5117 - g),
+        5117..=5122 => format!("{}", g - 5095),
+        5123..=5132 => format!("*{}", g - 5122),
+        _ => format!("*10+{}", g - 5132),
+    }
+}
+
+/// Every deletion of one to three bases and every insertion of one base
+/// around `NM_F.1`, each in every spelling that writes it at that place: a
+/// deletion, an insertion, a duplication, a delins that writes a neighbouring
+/// base back. The spellings are grouped by the genome they make, worked out
+/// here on the genome's own bases, so one group is one change wherever in a
+/// repeat it is written; every spelling of a group has to get the same
+/// answer, on either strand.
+#[test]
+fn every_spelling_of_one_change_has_the_same_answer() {
+    let hdp = provider();
+    let mapper = VariantMapper::new(&hdp);
+    let genome = plus_genome();
+    let base = |g: usize| &genome[g..=g];
+    let range = |g: usize, h: usize| match g == h {
+        true => position_on_f(g),
+        false => format!("{}_{}", position_on_f(g), position_on_f(h)),
+    };
+    // Six bases of each flank, and everything between them.
+    let window = 5004..5139;
+    let mut spellings: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut spell =
+        |made: String, spelling: String| spellings.entry(made).or_default().push(spelling);
+    for g in window.clone() {
+        for h in g..(g + 3).min(window.end) {
+            let made = format!("{}{}", &genome[..g], &genome[h + 1..]);
+            spell(made.clone(), format!("{}del", range(g, h)));
+            spell(
+                made.clone(),
+                format!("{}delins{}", range(g - 1, h), base(g - 1)),
+            );
+            spell(made, format!("{}delins{}", range(g, h + 1), base(h + 1)));
+        }
+        for added in ["A", "C", "G", "T"] {
+            let made = format!("{}{added}{}", &genome[..=g], &genome[g + 1..]);
+            spell(made.clone(), format!("{}ins{added}", range(g, g + 1)));
+            spell(
+                made.clone(),
+                format!("{}delins{}{added}", range(g, g), base(g)),
+            );
+            spell(
+                made.clone(),
+                format!("{}delins{added}{}", range(g + 1, g + 1), base(g + 1)),
+            );
+            if added == base(g) {
+                spell(made.clone(), format!("{}dup", range(g, g)));
+            }
+            if added == base(g + 1) {
+                spell(made, format!("{}dup", range(g + 1, g + 1)));
+            }
+        }
+    }
+    let mut failures = Vec::new();
+    let mut answered = 0;
+    for of_one_change in spellings.values() {
+        let answers: Vec<(String, String)> = ["NM_F.1", "NM_R.1"]
+            .iter()
+            .flat_map(|accession| {
+                of_one_change
+                    .iter()
+                    .map(move |spelling| format!("{accession}:c.{spelling}"))
+            })
+            .map(|description| (answer(&mapper, &description), description))
+            .collect();
+        answered += answers.len();
+        if answers.iter().any(|(a, _)| *a != answers[0].0) || answers[0].0.starts_with("error") {
+            failures.push(format!("{answers:?}"));
+        }
+    }
+    assert!(spellings.len() > 500, "{} changes", spellings.len());
+    assert!(answered > 3000, "{answered} spellings");
+    assert!(failures.is_empty(), "\n{}", failures.join("\n\n"));
+}
+
+/// The residues `coding` encodes up to its first stop, by the codon table
+/// above, and whether it reaches a stop.
+fn protein(coding: &str) -> (Vec<char>, bool) {
+    let mut residues = Vec::new();
+    for codon in coding.as_bytes().chunks_exact(3) {
+        match residue(std::str::from_utf8(codon).expect("bases")) {
+            '*' => return (residues, true),
+            other => residues.push(other),
+        }
+    }
+    (residues, false)
+}
+
+/// The terms of an insertion or deletion inside a coding sequence, from the
+/// protein the edited sequence encodes: `coding` and `edited` run from the
+/// start codon to the end of the record, and the edit lies between the start
+/// codon and the stop codon.
+fn indel_terms(coding: &str, edited: &str) -> Vec<&'static str> {
+    let ((was, _), (is, stops)) = (protein(coding), protein(edited));
+    let in_frame = (coding.len() as i64 - edited.len() as i64) % 3 == 0;
+    // The first residue that differs, the stop counting as one.
+    let first = (0..=was.len()).find(|&i| was.get(i) != is.get(i));
+    let kind = match (in_frame, edited.len() > coding.len()) {
+        (false, _) => "frameshift_variant",
+        (true, true) => "inframe_insertion",
+        (true, false) => "inframe_deletion",
+    };
+    match first {
+        // The stop itself is the first to change: no stop is read there.
+        Some(i) if i == was.len() && !in_frame => vec!["stop_lost"],
+        // A stop of the edit's making, not the reference's read earlier.
+        Some(i) if i == is.len() && stops && (!in_frame || is.len() + 1 < was.len()) => {
+            vec!["stop_gained", kind]
+        }
+        _ => vec![kind],
+    }
+}
+
+/// Every deletion of one base, every deletion of three, and every insertion
+/// of one base between the start codon and the stop codon of TPM3's record,
+/// against the protein the edited sequence encodes by the codon table above.
+/// The record is served as one exon, so no term of place applies.
+#[test]
+fn every_small_insertion_and_deletion_in_tpm3_has_its_proteins_terms() {
+    const TPM3: &str = "NM_152263.2";
+    let (cds_start, cds_end) = (115, 972);
+    let real = Provider::from_json_file("../tests/data/real_data.json");
+    let record = real.sequences()[TPM3].clone();
+    let hdp = real
+        .sequence("NC_PLACEHOLDER.1", "")
+        .transcript(single_exon_transcript(
+            TPM3,
+            "NC_PLACEHOLDER.1",
+            0,
+            Strand::Plus,
+            cds_start,
+            cds_end,
+            record.len() as i32,
+        ));
+    let mapper = VariantMapper::new(&hdp);
+    let coding = &record[cds_start as usize..];
+    let cds_len = (cds_end - cds_start + 1) as usize;
+    assert_eq!(
+        protein(coding).0.len(),
+        cds_len / 3 - 1,
+        "a stop where the CDS ends"
+    );
+    let mut failures = Vec::new();
+    let mut checked = 0;
+    let mut check = |description: String, edited: String| {
+        let expected = indel_terms(coding, &edited).join(",");
+        let actual = answer(&mapper, &description);
+        checked += 1;
+        if actual != expected {
+            failures.push(format!("{description}: {actual}, expected {expected}"));
+        }
+    };
+    // c.4 to the last base before the stop codon, as 0-based offsets.
+    for at in 3..cds_len - 3 {
+        let c = at + 1;
+        check(
+            format!("{TPM3}:c.{c}del"),
+            format!("{}{}", &coding[..at], &coding[at + 1..]),
+        );
+        if at + 3 <= cds_len - 3 {
+            check(
+                format!("{TPM3}:c.{c}_{}del", c + 2),
+                format!("{}{}", &coding[..at], &coding[at + 3..]),
+            );
+        }
+        if at + 1 < cds_len - 3 {
+            for added in ["A", "C", "G", "T"] {
+                check(
+                    format!("{TPM3}:c.{c}_{}ins{added}", c + 1),
+                    format!("{}{added}{}", &coding[..=at], &coding[at + 1..]),
+                );
+            }
+        }
+    }
+    assert!(checked > 5000, "{checked} changes");
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
