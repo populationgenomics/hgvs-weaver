@@ -1325,7 +1325,7 @@ fn every_spelling_of_one_change_has_the_same_answer() {
 /// above, and whether it reaches a stop.
 fn protein(coding: &str) -> (Vec<char>, bool) {
     let mut residues = Vec::new();
-    for codon in coding.as_bytes().chunks_exact(3) {
+    for codon in coding.as_bytes().as_chunks::<3>().0 {
         match residue(std::str::from_utf8(codon).expect("bases")) {
             '*' => return (residues, true),
             other => residues.push(other),
