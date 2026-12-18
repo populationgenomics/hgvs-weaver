@@ -779,8 +779,8 @@ impl VariantMapper<'_> {
         var: &SequenceVariant,
     ) -> Result<Vec<ConsequenceTerm>, HgvsError> {
         let terms = match var {
-            SequenceVariant::Coding(v) => self.terms_on_transcript(v)?,
-            SequenceVariant::NonCoding(v) => self.terms_on_transcript(v)?,
+            SequenceVariant::Coding(v) => self.terms_on_transcript(v, &|| var.to_string())?,
+            SequenceVariant::NonCoding(v) => self.terms_on_transcript(v, &|| var.to_string())?,
             SequenceVariant::CisPhased(cis) if matches!(cis.coordinate_type(), "c" | "n") => {
                 return Err(HgvsError::NoConsequenceTerms {
                     description: var.to_string(),
@@ -800,8 +800,8 @@ impl VariantMapper<'_> {
     fn terms_on_transcript<V: TranscriptVariant>(
         &self,
         v: &V,
+        described: &dyn Fn() -> String,
     ) -> Result<BTreeSet<ConsequenceTerm>, HgvsError> {
-        let described = || format!("{}:{}.{}", v.ac(), v.coordinate_type(), v.posedit());
         let unread = |why: &str| {
             HgvsError::UnsupportedOperation(format!(
                 "{} {why}, so it has no consequence terms",
@@ -897,9 +897,9 @@ impl VariantMapper<'_> {
             Unstated::Error(e) => e,
         };
         let change = if has_intronic_offset(pos) {
-            Self::change_off_the_record(&line, pos, edit, &described)
+            Self::change_off_the_record(&line, pos, edit, described)
         } else {
-            Self::change_on_the_record(&line, pos, edit, &described)
+            Self::change_on_the_record(&line, pos, edit, described)
         }
         .map_err(unstated)?
         .ok_or_else(|| unread("changes no base"))?;

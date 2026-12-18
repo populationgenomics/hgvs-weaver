@@ -62,6 +62,18 @@ fn plus_genome() -> String {
     )
 }
 
+/// [`plus_genome`] with flanks that repeat the record's ends: `GCGGGG`
+/// before a record that starts `GG`, and `ATATAT` after one that ends `ACAT`.
+fn repeat_flank_genome() -> String {
+    let genome = plus_genome();
+    format!(
+        "{}GCGGGG{}ATATAT{}",
+        &genome[..5004],
+        &genome[5010..5133],
+        &genome[5139..]
+    )
+}
+
 fn plus_exons() -> Vec<ExonData> {
     vec![
         exon((0, 13), (5010, 5022), Strand::Plus),
@@ -112,7 +124,8 @@ fn short_intron_genome() -> String {
 ///
 /// - `NM_F.1` is the record on the plus strand of `NC_000099.1`; `NM_R.1` is
 ///   it on the minus strand of `NC_000098.1`, the other strand of the same
-///   genome; `NR_F.1` is it as a non-coding transcript.
+///   genome; `NR_F.1` is it as a non-coding transcript; `NM_FL.1` is it on
+///   `NC_000094.1`, whose flanks repeat its first and last bases.
 /// - Three records differ from the genome in exon 2 and keep a whole coding
 ///   sequence. `NM_GI.1` carries three bases the genome lacks, c.15 to c.17
 ///   (cigar `7=3I7=`), reading `... GCC TAC CCT CGC GAG CAG TAA`. `NM_GD.1`
@@ -167,6 +180,15 @@ fn provider() -> Provider {
         .sequence("NC_000097.1", &short_intron_genome())
         .sequence("NM_F.1", RECORD)
         .transcript(on_plus("NM_F.1", cds, plus_exons()))
+        .sequence("NC_000094.1", &repeat_flank_genome())
+        .sequence("NM_FL.1", RECORD)
+        .transcript(transcript(
+            "NM_FL.1",
+            "NC_000094.1",
+            Strand::Plus,
+            cds,
+            plus_exons(),
+        ))
         .sequence("NM_R.1", RECORD)
         .transcript(transcript(
             "NM_R.1",
@@ -553,6 +575,8 @@ is_refused! {
         "NM_F.1:c.5_9del" => AcrossExonBorder;
     a_delins_that_changes_bases_of_two_exons:
         "NM_F.1:c.7_8delinsGA" => AcrossExonBorder;
+    a_refused_description_is_given_back_with_its_gene_symbol:
+        "NM_F.1(GENE):c.7_8delinsGA" => AcrossExonBorder;
     a_deletion_of_bases_of_three_exons:
         "NM_F.1:c.5_23del" => WholeExon;
     a_duplication_of_the_transcripts_last_base:
@@ -1154,45 +1178,54 @@ fn every_substitution_beside_an_hbb_exon_on_the_minus_strand_has_its_windows_ter
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 
-/// The `c.` position on `NM_F.1` of the base at index `g` of its genome.
-fn position_on_f(g: usize) -> String {
+/// The position on the record in three exons of the base at index `g` of its
+/// genome: a `c.` position, or an `n.` position on the non-coding record.
+fn position_on_f(g: usize, coding: bool) -> String {
+    let at = |n: usize| match coding {
+        true => coding_position(n as i32, (6, 32)),
+        false => format!("{}", n + 1),
+    };
     match g {
-        ..=5009 => format!("-6-{}", 5010 - g),
-        5010..=5015 => format!("-{}", 5016 - g),
-        5016..=5022 => format!("{}", g - 5015),
-        5023..=5042 => format!("7+{}", g - 5022),
-        5043..=5062 => format!("8-{}", 5063 - g),
-        5063..=5076 => format!("{}", g - 5055),
-        5077..=5096 => format!("21+{}", g - 5076),
-        5097..=5116 => format!("22-{}", 5117 - g),
-        5117..=5122 => format!("{}", g - 5095),
-        5123..=5132 => format!("*{}", g - 5122),
-        _ => format!("*10+{}", g - 5132),
+        ..=5009 => format!("{}-{}", at(0), 5010 - g),
+        5010..=5022 => at(g - 5010),
+        5023..=5042 => format!("{}+{}", at(12), g - 5022),
+        5043..=5062 => format!("{}-{}", at(13), 5063 - g),
+        5063..=5076 => at(g - 5050),
+        5077..=5096 => format!("{}+{}", at(26), g - 5076),
+        5097..=5116 => format!("{}-{}", at(27), 5117 - g),
+        5117..=5132 => at(g - 5090),
+        _ => format!("{}+{}", at(42), g - 5132),
     }
 }
 
-/// Every deletion of one to three bases and every insertion of one base
-/// around `NM_F.1`, each in every spelling that writes it at that place: a
-/// deletion, an insertion, a duplication, a delins that writes a neighbouring
-/// base back. The spellings are grouped by the genome they make, worked out
-/// here on the genome's own bases, so one group is one change wherever in a
-/// repeat it is written; every spelling of a group has to get the same
-/// answer, on either strand.
-#[test]
-fn every_spelling_of_one_change_has_the_same_answer() {
-    let hdp = provider();
-    let mapper = VariantMapper::new(&hdp);
-    let genome = plus_genome();
+/// The spellings of each change made to `genome` at its bases `window`,
+/// grouped by the genome they make, which is worked out here on the genome's
+/// own bases: one group is one change, wherever in a repeat it is written.
+/// The changes are every deletion of one to three bases, every duplication of
+/// one to three, every insertion of one base, and every delins of one or two
+/// bases by one or two others. Each is written as itself and as a delins that
+/// writes a neighbouring base back; an insertion of a copy is also written as
+/// a duplication, and a duplication as an insertion on either side.
+fn spellings_by_change(
+    genome: &str,
+    window: std::ops::Range<usize>,
+    coding: bool,
+) -> BTreeMap<String, Vec<String>> {
     let base = |g: usize| &genome[g..=g];
     let range = |g: usize, h: usize| match g == h {
-        true => position_on_f(g),
-        false => format!("{}_{}", position_on_f(g), position_on_f(h)),
+        true => position_on_f(g, coding),
+        false => format!("{}_{}", position_on_f(g, coding), position_on_f(h, coding)),
     };
-    // Six bases of each flank, and everything between them.
-    let window = 5004..5139;
+    // No change reaches further than this from the window.
+    let (kept_before, kept_after) = (window.start - 8, genome.len() - window.end - 8);
     let mut spellings: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut spell =
-        |made: String, spelling: String| spellings.entry(made).or_default().push(spelling);
+    let mut spell = |made: String, spelling: String| {
+        spellings
+            .entry(made[kept_before..made.len() - kept_after].to_string())
+            .or_default()
+            .push(spelling)
+    };
+    let written = base_strings(2);
     for g in window.clone() {
         for h in g..(g + 3).min(window.end) {
             let made = format!("{}{}", &genome[..g], &genome[h + 1..]);
@@ -1202,6 +1235,27 @@ fn every_spelling_of_one_change_has_the_same_answer() {
                 format!("{}delins{}", range(g - 1, h), base(g - 1)),
             );
             spell(made, format!("{}delins{}", range(g, h + 1), base(h + 1)));
+
+            let copy = &genome[g..=h];
+            let made = format!("{}{copy}{}", &genome[..=h], &genome[h + 1..]);
+            spell(made.clone(), format!("{}dup", range(g, h)));
+            spell(made.clone(), format!("{}ins{copy}", range(h, h + 1)));
+            spell(made.clone(), format!("{}ins{copy}", range(g - 1, g)));
+            spell(made, format!("{}delins{copy}{copy}", range(g, h)));
+        }
+        for h in g..(g + 2).min(window.end) {
+            for bases in written.iter().filter(|bases| **bases != genome[g..=h]) {
+                let made = format!("{}{bases}{}", &genome[..g], &genome[h + 1..]);
+                spell(made.clone(), format!("{}delins{bases}", range(g, h)));
+                spell(
+                    made.clone(),
+                    format!("{}delins{}{bases}", range(g - 1, h), base(g - 1)),
+                );
+                spell(
+                    made,
+                    format!("{}delins{bases}{}", range(g, h + 1), base(h + 1)),
+                );
+            }
         }
         for added in ["A", "C", "G", "T"] {
             let made = format!("{}{added}{}", &genome[..=g], &genome[g + 1..]);
@@ -1211,37 +1265,58 @@ fn every_spelling_of_one_change_has_the_same_answer() {
                 format!("{}delins{}{added}", range(g, g), base(g)),
             );
             spell(
-                made.clone(),
+                made,
                 format!("{}delins{added}{}", range(g + 1, g + 1), base(g + 1)),
             );
-            if added == base(g) {
-                spell(made.clone(), format!("{}dup", range(g, g)));
-            }
-            if added == base(g + 1) {
-                spell(made, format!("{}dup", range(g + 1, g + 1)));
-            }
         }
     }
+    spellings
+}
+
+/// Every spelling of one change has the same answer, and none is an error:
+/// around the record in three exons on either strand, around its ends on a
+/// genome whose flanks repeat the record's first and last bases, and on the
+/// non-coding record in `n.` positions.
+#[test]
+fn every_spelling_of_one_change_has_the_same_answer() {
+    let hdp = provider();
+    let mapper = VariantMapper::new(&hdp);
+    let (mut changes, mut answered) = (0, 0);
     let mut failures = Vec::new();
-    let mut answered = 0;
-    for of_one_change in spellings.values() {
-        let answers: Vec<(String, String)> = ["NM_F.1", "NM_R.1"]
-            .iter()
-            .flat_map(|accession| {
-                of_one_change
-                    .iter()
-                    .map(move |spelling| format!("{accession}:c.{spelling}"))
-            })
-            .map(|description| (answer(&mapper, &description), description))
-            .collect();
-        answered += answers.len();
-        if answers.iter().any(|(a, _)| *a != answers[0].0) || answers[0].0.starts_with("error") {
-            failures.push(format!("{answers:?}"));
+    // Six bases of each flank, and everything between them.
+    for (genome, window, descriptions) in [
+        (plus_genome(), 5004..5139, &["NM_F.1:c.", "NM_R.1:c."][..]),
+        (plus_genome(), 5010..5132, &["NR_F.1:n."][..]),
+        (repeat_flank_genome(), 5000..5020, &["NM_FL.1:c."][..]),
+        (repeat_flank_genome(), 5123..5143, &["NM_FL.1:c."][..]),
+    ] {
+        let coding = descriptions[0].ends_with("c.");
+        for of_one_change in spellings_by_change(&genome, window, coding).values() {
+            let answers: Vec<(String, String)> = descriptions
+                .iter()
+                .flat_map(|on| {
+                    of_one_change
+                        .iter()
+                        .map(move |spelling| format!("{on}{spelling}"))
+                })
+                .map(|description| (answer(&mapper, &description), description))
+                .collect();
+            changes += 1;
+            answered += answers.len();
+            if answers.iter().any(|(a, _)| *a != answers[0].0) || answers[0].0.starts_with("error")
+            {
+                failures.push(format!("{answers:?}"));
+            }
         }
     }
-    assert!(spellings.len() > 500, "{} changes", spellings.len());
-    assert!(answered > 3000, "{answered} spellings");
-    assert!(failures.is_empty(), "\n{}", failures.join("\n\n"));
+    assert!(changes > 5000, "{changes} changes");
+    assert!(answered > 30_000, "{answered} spellings");
+    assert!(
+        failures.is_empty(),
+        "{} of them:\n{}",
+        failures.len(),
+        failures[..failures.len().min(20)].join("\n\n")
+    );
 }
 
 /// The residues `coding` encodes up to its first stop, by the codon table

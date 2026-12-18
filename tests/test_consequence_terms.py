@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import ast
+import inspect
+import pathlib
+import pickle
 import typing
 
 import pytest
 
 import weaver
+from weaver import _weaver
 
 TRANSCRIPT = "ATGAAGGCCTAA"  # Met Lys Ala Ter; c.1 to c.5 in exon 1, c.6 to c.12 in exon 2
 INTRON = "GTAAGTCCATTCAGGACCTTTTCTCTACAG"
@@ -89,3 +94,63 @@ def test_a_genomic_description_is_a_value_error(mapper: weaver.VariantMapper) ->
 def test_a_position_before_the_transcripts_first_base_is_a_validation_error(mapper: weaver.VariantMapper) -> None:
     with pytest.raises(weaver.ValidationError, match="negative"):
         mapper.consequence_terms(weaver.parse("NM_T.1:c.-1A>G"))
+
+
+def test_two_refusals_are_not_equal() -> None:
+    assert weaver.ConsequenceRefusal.AcrossExonBorder != weaver.ConsequenceRefusal.CisAllele
+
+
+@pytest.mark.parametrize("name", ["AcrossExonBorder", "CisAllele"])
+def test_a_refusal_survives_pickling_as_itself(name: str) -> None:
+    refusal = getattr(weaver.ConsequenceRefusal, name)
+
+    restored = pickle.loads(pickle.dumps(refusal))  # noqa: S301 -- the bytes are our own
+
+    assert repr(restored) == f"ConsequenceRefusal.{name}"
+
+
+STUB = ast.parse(pathlib.Path(_weaver.__file__).with_name("_weaver.pyi").read_text("utf-8"))
+
+
+def _declared_class(name: str) -> ast.ClassDef:
+    """The class the stub declares as `name`."""
+    return next(node for node in STUB.body if isinstance(node, ast.ClassDef) and node.name == name)
+
+
+def _declared_method(of: str, name: str) -> ast.FunctionDef:
+    """The method `name` the stub declares on the class `of`."""
+    return next(node for node in _declared_class(of).body if isinstance(node, ast.FunctionDef) and node.name == name)
+
+
+def test_the_stub_declares_the_refusals_the_module_has() -> None:
+    declared = {
+        node.target.id
+        for node in _declared_class("ConsequenceRefusal").body
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)
+    }
+
+    assert declared == {name for name in vars(weaver.ConsequenceRefusal) if not name.startswith("_")}
+
+
+@pytest.mark.parametrize(
+    ("declared", "at_runtime"),
+    [
+        (_declared_class("ConsequenceRefusal"), weaver.ConsequenceRefusal),
+        (_declared_class("NoConsequenceTermsError"), weaver.NoConsequenceTermsError),
+        (_declared_method("VariantMapper", "consequence_terms"), weaver.VariantMapper.consequence_terms),
+    ],
+    ids=["ConsequenceRefusal", "NoConsequenceTermsError", "consequence_terms"],
+)
+def test_the_stub_documents_what_the_module_documents(
+    declared: ast.ClassDef | ast.FunctionDef,
+    at_runtime: object,
+) -> None:
+    assert ast.get_docstring(declared) == inspect.getdoc(at_runtime)
+
+
+def test_the_stub_declares_the_parameters_consequence_terms_takes() -> None:
+    declared = _declared_method("VariantMapper", "consequence_terms")
+
+    assert [arg.arg for arg in declared.args.args] == list(
+        inspect.signature(weaver.VariantMapper.consequence_terms).parameters,
+    )

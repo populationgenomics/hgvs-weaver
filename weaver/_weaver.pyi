@@ -695,17 +695,19 @@ class VariantMapper:
             ValueError: If var is neither a c. nor an n. description, nor a cis allele of them.
             NoConsequenceTermsError: If the terms are not stated: its refusal says why.
             UnsupportedOperationError: If var is not one change of written bases at an exact position: an
-                identity, an uncertain position, bases known only by their count or written as N, a repeat,
-                a copy number or a conversion. Also if the transcript is placed on no genome, whose exons
-                are then not known.
+                identity or a delins that writes every base back, an uncertain position, bases known only by
+                their count or written as N, a repeat, a copy number or a conversion. Also if the change
+                copies or turns more than 100,000 bases, or lies in a repeat longer than that.
+            UnplacedError: If the transcript is placed on no genome, whose exons are then not known.
             ReferenceMismatchError: If a base var writes is not what its reference holds.
             PositionOutsideSequenceError: If a position lies past the transcript's last base, or an intronic
                 one counts its offset from a base that is not an exon border, or lies past the end of its
                 intron.
-            ValidationError: If a position lies before the transcript's first base, a range runs backwards,
-                an insertion is not written between two neighbouring bases, or the transcript model's coding
-                sequence does not lie in its record.
-            HGVSError: If the transcript or a sequence cannot be read.
+            ValidationError: If a position lies before the transcript's first base or past an end of the
+                genome, a range runs backwards, an insertion is not written between two neighbouring bases,
+                or the transcript model declares one end of a coding sequence or a coding sequence that does
+                not lie in its record.
+            DataProviderError: If the provider does not give the transcript or one of the sequences.
         """
     def protein_vrs(self, var_c: Variant, protein_ac: str | None = None) -> dict:
         """
