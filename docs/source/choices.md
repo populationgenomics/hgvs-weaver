@@ -5691,7 +5691,7 @@ intron, as every offset that large is
 - *Not checked:* biocommons, VariantValidator and ClinVar.
 
 <details>
-<summary><strong>Tests asserting this choice (39)</strong></summary>
+<summary><strong>Tests asserting this choice (40)</strong></summary>
 
 `src/parser.rs::tests::a_genomic_position_past_i32`, `::a_residue_number_past_i32`, `::a_transcript_position_past_i32`,
 `::an_intronic_offset_past_i32`, `::a_repeat_count_past_i32`, `::a_repeat_range_end_past_i32`,
@@ -5714,7 +5714,8 @@ intron, as every offset that large is
 `::c_to_g_refuses_the_most_negative_offset_as_past_the_end_of_its_intron`,
 `::validate_answers_false_for_the_most_negative_offset`,
 `::g_to_n_refuses_a_genomic_index_further_from_every_exon_than_an_offset_counts`,
-`::n_to_c_refuses_a_transcript_index_before_any_position_the_cds_numbers`;
+`::n_to_c_refuses_a_transcript_index_before_any_position_the_cds_numbers`,
+`::n_to_g_refuses_an_offset_from_the_last_index_32_bits_hold_as_past_the_transcript`;
 `tests/test_typed_errors.py::test_a_position_past_any_sequence_carries_the_position_as_written`.
 
 </details>
