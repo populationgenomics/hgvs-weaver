@@ -154,7 +154,7 @@ pub(crate) fn genome_may_count_more(
                 am.transcript.ac
             ))
         })?;
-    if exon.cigar.contains(['I', 'D', 'N', 'S']) {
+    if exon.aligned_with_a_gap() {
         return Ok(true);
     }
     let exon_end = exon.transcript_end.0 as usize;

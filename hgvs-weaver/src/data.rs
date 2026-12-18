@@ -81,6 +81,12 @@ impl ExonData {
             cigar: cigar.into(),
         }
     }
+
+    /// Whether the alignment holds bases that only one of the transcript
+    /// record and the genome has.
+    pub(crate) fn aligned_with_a_gap(&self) -> bool {
+        self.cigar.contains(['I', 'D', 'N', 'S'])
+    }
 }
 
 /// Where a transcript lies on a genome: the genomic sequence

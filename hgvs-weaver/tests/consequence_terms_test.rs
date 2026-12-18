@@ -217,6 +217,18 @@ fn provider() -> Provider {
             Some((6, 35)),
             with_exon_2((13, 30), "3I14="),
         ))
+        .sequence("NM_GN.1", &format!("{}{}", &RECORD[..20], &RECORD[23..]))
+        .transcript(on_plus(
+            "NM_GN.1",
+            Some((6, 29)),
+            with_exon_2((13, 24), "7=3N4="),
+        ))
+        .sequence("NM_GS.1", &format!("{}CCC{}", &RECORD[..13], &RECORD[13..]))
+        .transcript(on_plus(
+            "NM_GS.1",
+            Some((6, 35)),
+            with_exon_2((13, 30), "3S14="),
+        ))
         .sequence("NM_MM.1", &format!("{}A{}", &RECORD[..21], &RECORD[22..]))
         .transcript(on_plus("NM_MM.1", cds, with_exon_2((13, 27), "8=1X5=")))
         .sequence("NM_E1.1", RECORD)
@@ -693,6 +705,10 @@ is_refused! {
         "NM_GI.1:c.14_18insA" => AlignmentGap;
     a_base_beside_an_exon_border_on_the_genome_and_not_on_the_record:
         "NM_LI.1:c.11T>C" => AlignmentGap;
+    a_base_of_an_exon_aligned_with_skipped_genome_bases:
+        "NM_GN.1:c.15delinsA" => AlignmentGap;
+    a_base_of_an_exon_aligned_with_clipped_record_bases:
+        "NM_GS.1:c.8C>A" => AlignmentGap;
     a_coding_change_on_a_transcript_of_the_mitochondrial_genome:
         "NM_MT.1:c.14A>G" => MitochondrialTranscript;
     an_intron_change_on_a_transcript_of_the_mitochondrial_genome:

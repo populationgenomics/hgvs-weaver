@@ -350,7 +350,7 @@ impl Layout {
                 let placed = Exon {
                     indices: (first as i64, end as i64),
                     along: if minus { (-hi, -lo) } else { (lo, hi) },
-                    gapped: exon.cigar.contains(['I', 'D']),
+                    gapped: exon.aligned_with_a_gap(),
                 };
                 first = end;
                 placed
