@@ -980,39 +980,15 @@ impl VariantMapper<'_> {
             ))
             .into());
         };
-        let exon = &layout.exons[x];
-        let insertion = matches!(edit, NaEdit::Ins { .. });
-        if x != last {
-            // An insertion between two exons names no one place on the
-            // genome; any other range covers the introns between its ends.
-            if insertion {
-                return Err(Refusal::AcrossExonBorder.into());
-            }
-            let last_exon = &layout.exons[last];
-            if !(exon.pairs_base_for_base(Extent::Bases(
-                start - exon.indices.0,
-                start - exon.indices.0,
-            ))? && last_exon.pairs_base_for_base(Extent::Bases(
-                end - 1 - last_exon.indices.0,
-                end - 1 - last_exon.indices.0,
-            ))?) {
-                return Err(Refusal::AlignmentGap.into());
-            }
-            return Self::change_on_the_line(
-                line,
-                line.along_of(exon, start)?,
-                line.along_of(last_exon, end - 1)?,
-                edit,
-                described,
-            );
-        }
-        if insertion && end - start != 2 {
+        if matches!(edit, NaEdit::Ins { .. }) && end - start != 2 {
             // A projection from the genome writes an insertion beside bases
             // the genome lacks over the whole run of them.
-            let over_a_gap = !exon.pairs_base_for_base(Extent::Bases(
-                start - exon.indices.0,
-                end - 1 - exon.indices.0,
-            ))?;
+            let exon = &layout.exons[x];
+            let over_a_gap = x == last
+                && !exon.pairs_base_for_base(Extent::Bases(
+                    start - exon.indices.0,
+                    end - 1 - exon.indices.0,
+                ))?;
             return Err(if over_a_gap {
                 Refusal::AlignmentGap.into()
             } else {
@@ -1045,6 +1021,29 @@ impl VariantMapper<'_> {
         if removed == 0 && added.is_empty() {
             return Ok(None);
         }
+        // The bases that differ, or the two an insertion goes between, lie
+        // in one exon: the record says nothing of what joins two.
+        let (lo, hi) = if removed == 0 {
+            (from - 1, from)
+        } else {
+            (from, from + removed - 1)
+        };
+        let exon = match (layout.exon_of(lo), layout.exon_of(hi)) {
+            (Some(x), Some(y)) if x == y => &layout.exons[x],
+            _ => {
+                let whole = removed != added.len() as i64
+                    && layout
+                        .exons
+                        .iter()
+                        .any(|e| lo <= e.indices.0 && e.indices.1 <= hi + 1);
+                return Err(if whole {
+                    Refusal::WholeExon
+                } else {
+                    Refusal::AcrossExonBorder
+                }
+                .into());
+            }
+        };
         let left = if removed == 0 {
             Extent::Junction(from - 1 - exon.indices.0)
         } else {
@@ -1055,8 +1054,6 @@ impl VariantMapper<'_> {
         }
         let first = if removed > 0 {
             line.along_of(exon, from)?
-        } else if from == exon.indices.0 {
-            exon.along.0
         } else {
             line.along_of(exon, from - 1)? + 1
         };
