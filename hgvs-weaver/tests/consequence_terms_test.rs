@@ -133,7 +133,10 @@ fn short_intron_genome() -> String {
 ///   selenocysteine `TGA`; `NM_RT.1`, `ATG AAA TAG CTG GCC TAA`, which reads
 ///   through a `TAG`; `NM_NS.1`, declared as `ATG AAA CTG GCC CCC`, with no
 ///   stop codon; `NM_SF.1`, `ATG AAA CTG AAC TAA` followed by `CTAA`;
-///   `NM_TT.1`, `GCC` then `ATG AAA TAT TAA` then `CCG`; `NM_K.1`, `GCCA` then
+///   `NM_TT.1`, `GCC` then `ATG AAA TAT TAA` then `CCG`; `NM_B.1`, whose
+///   start codon and stop codon each stand in a repeat, `GGC ATG AAA` then
+///   `ATG ATG AAA CTG GCC TAA` then `TAA AAA CCG TT`; `NM_G.1`, `GCCATGA`
+///   then `ATG AAA CTG GCC TAA` then `CCG`; `NM_K.1`, `GCCA` then
 ///   `ATG AAA CTG TAA` then `CCG`; `NM_NOUTR.1`, `ATG AAA CTG GCC TAA` and
 ///   nothing else. `NM_BADEND.1` and `NM_BADORD.1` are that record with a CDS
 ///   declared past its last base, and one that ends before it starts.
@@ -240,6 +243,10 @@ fn provider() -> Provider {
         .transcript(one_exon("NM_TT.1", (3, 14), 18))
         .sequence("NM_K.1", "GCCAATGAAACTGTAACCG")
         .transcript(one_exon("NM_K.1", (4, 15), 19))
+        .sequence("NM_B.1", "GGCATGAAAATGATGAAACTGGCCTAATAAAAAACCGTT")
+        .transcript(one_exon("NM_B.1", (9, 26), 39))
+        .sequence("NM_G.1", "GCCATGAATGAAACTGGCCTAACCG")
+        .transcript(one_exon("NM_G.1", (7, 21), 25))
         .sequence("NM_NOUTR.1", "ATGAAACTGGCCTAA")
         .transcript(one_exon("NM_NOUTR.1", (0, 14), 15))
         .sequence("NM_BADEND.1", "ATGAAACTGGCCTAA")
@@ -1362,4 +1369,174 @@ fn every_small_insertion_and_deletion_in_tpm3_has_its_proteins_terms() {
     }
     assert!(checked > 5000, "{checked} changes");
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+/// Every string of one to `longest` bases.
+fn base_strings(longest: usize) -> Vec<String> {
+    let mut all: Vec<String> = Vec::new();
+    let mut last = vec![String::new()];
+    for _ in 0..longest {
+        last = last
+            .iter()
+            .flat_map(|s| ["A", "C", "G", "T"].map(|base| format!("{s}{base}")))
+            .collect();
+        all.extend(last.iter().cloned());
+    }
+    all
+}
+
+/// The terms about the protein that agree in kind with `p`, the `p.`
+/// description of a change that removes `removed` bases and adds `added`;
+/// `None` for `p.?`, which says nothing of the protein.
+fn protein_terms_in_kind(p: &str, removed: usize, added: usize) -> Option<Vec<&'static str>> {
+    let in_frame = removed.abs_diff(added).is_multiple_of(3);
+    let kind = match (removed, added) {
+        _ if removed == added => "missense_variant",
+        _ if !in_frame => "frameshift_variant",
+        (0, _) => "inframe_insertion",
+        (_, 0) => "inframe_deletion",
+        _ => "protein_altering_variant",
+    };
+    Some(if p == "p.?" {
+        return None;
+    } else if p.contains("Met1?") {
+        vec!["start_lost"]
+    } else if p == "p.(=)" {
+        vec![]
+    } else if p.contains("ext") {
+        vec!["stop_lost"]
+    } else if p.contains('=') && p.contains("Ter") {
+        vec!["stop_retained_variant"]
+    } else if p.contains('=') {
+        vec!["synonymous_variant"]
+    } else if p.contains("fs") {
+        vec!["frameshift_variant"]
+    } else if p.ends_with("Ter)") && removed == added {
+        vec!["stop_gained"]
+    } else if p.ends_with("Ter)") {
+        vec!["stop_gained", kind]
+    } else if !in_frame {
+        vec!["a frameshift that the p. description does not write as one"]
+    } else {
+        vec![kind]
+    })
+}
+
+/// Whenever a change has terms, they agree in kind with its `p.` description:
+/// a frameshift term exactly where the description is a frameshift or the
+/// stop a frameshift makes at once, `stop_gained` where it ends in a stop,
+/// `synonymous_variant` or `stop_retained_variant` where it is `=`,
+/// `stop_lost` where it is an extension, `start_lost` where it is `Met1?`,
+/// an in-frame term where residues are gained or lost with no shift, and no
+/// term about the protein where the description says the protein is
+/// unchanged. Every deletion and duplication of one to four bases, every
+/// insertion of one to three, and every delins of one to four bases by one
+/// to three others is tried from seven bases before the coding sequence to
+/// seven after it, on a record in three exons on either strand and on four
+/// records in one exon, two of them with their start codon and stop codon in
+/// repeats.
+#[test]
+fn the_terms_of_a_change_agree_in_kind_with_its_protein_consequence() {
+    const ABOUT_THE_PROTEIN: [&str; 10] = [
+        "stop_gained",
+        "frameshift_variant",
+        "stop_lost",
+        "start_lost",
+        "inframe_insertion",
+        "inframe_deletion",
+        "missense_variant",
+        "protein_altering_variant",
+        "stop_retained_variant",
+        "synonymous_variant",
+    ];
+    let hdp = provider();
+    let mapper = VariantMapper::new(&hdp);
+    let written = base_strings(3);
+    let mut failures = Vec::new();
+    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    let mut check = |description: String, removed: usize, added: usize| {
+        let var = parse_hgvs_variant(&description).unwrap_or_else(|e| panic!("{description}: {e}"));
+        let Ok(terms) = mapper.consequence_terms(&var) else {
+            return;
+        };
+        let hgvs_weaver::SequenceVariant::Coding(coding) = &var else {
+            panic!("{description} is not a c. description");
+        };
+        let p = match mapper.c_to_p(coding, Some("NP_TEST.1")) {
+            Ok(p) => p.to_string(),
+            Err(e) => {
+                return failures.push(format!("{description}: {terms:?}, and c_to_p fails: {e}"))
+            }
+        };
+        let p = p.rsplit(':').next().expect("a description");
+        let Some(expected) = protein_terms_in_kind(p, removed, added) else {
+            return;
+        };
+        let about_the_protein: Vec<String> = terms
+            .iter()
+            .map(ToString::to_string)
+            .filter(|term| ABOUT_THE_PROTEIN.contains(&term.as_str()))
+            .collect();
+        *seen.entry(about_the_protein.join(",")).or_default() += 1;
+        if about_the_protein != expected {
+            failures.push(format!("{description}: {about_the_protein:?} against {p}"));
+        }
+    };
+    for (accession, cds) in [
+        ("NM_F.1", (6, 32)),
+        ("NM_R.1", (6, 32)),
+        ("NM_B.1", (9, 26)),
+        ("NM_G.1", (7, 21)),
+        ("NM_K.1", (4, 15)),
+        ("NM_TT.1", (3, 14)),
+    ] {
+        let record = hdp.sequences()[accession].clone();
+        let at = |n: usize| coding_position(n as i32, cds);
+        let window = (cds.0 as usize).saturating_sub(7)..(cds.1 as usize + 8).min(record.len());
+        for g in window.clone() {
+            for h in g..(g + 4).min(window.end) {
+                let range = match g == h {
+                    true => at(g),
+                    false => format!("{}_{}", at(g), at(h)),
+                };
+                let length = h - g + 1;
+                check(format!("{accession}:c.{range}del"), length, 0);
+                check(format!("{accession}:c.{range}dup"), 0, length);
+                // A delins whose first and last bases are not the record's
+                // writes no base back.
+                for bases in written.iter().filter(|bases| {
+                    bases.as_bytes()[0] != record.as_bytes()[g]
+                        && bases.as_bytes()[bases.len() - 1] != record.as_bytes()[h]
+                }) {
+                    check(
+                        format!("{accession}:c.{range}delins{bases}"),
+                        length,
+                        bases.len(),
+                    );
+                }
+            }
+            if g + 1 < window.end {
+                for bases in &written {
+                    check(
+                        format!("{accession}:c.{}_{}ins{bases}", at(g), at(g + 1)),
+                        0,
+                        bases.len(),
+                    );
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} of them:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+    for term in ABOUT_THE_PROTEIN {
+        assert!(
+            seen.keys().any(|terms| terms.split(',').any(|t| t == term)),
+            "no change with {term}: {seen:?}"
+        );
+    }
+    assert!(seen.values().sum::<usize>() > 20_000, "{seen:?}");
 }
