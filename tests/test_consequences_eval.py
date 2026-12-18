@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import http.server
 import json
 import pathlib
@@ -51,10 +52,21 @@ def test_a_term_outside_ensembls_table_is_an_error() -> None:
 class _Vep(http.server.BaseHTTPRequestHandler):
     """Annotates every notation as a missense on NM_TEST.1, and refuses a batch holding one that starts with BAD.
 
-    A batch holding a notation that starts with BUSY is answered 429 the first time it is asked.
+    A batch holding a notation that starts with BUSY is answered 429 the first time it is asked. Asked which
+    release it is, it reports the last number of `releases`.
     """
 
     requests: list[list[str]]
+    releases: list[int]
+
+    def do_GET(self) -> None:
+        reported = {"/info/software": {"release": self.releases[-1]}, "/info/data": {"releases": self.releases[-1:]}}
+        payload = json.dumps(reported[self.path]).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
 
     def do_POST(self) -> None:
         notations = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["hgvs_notations"]
@@ -92,16 +104,26 @@ class _Vep(http.server.BaseHTTPRequestHandler):
         pass
 
 
+@dataclasses.dataclass(frozen=True)
+class Server:
+    """A VEP server on loopback: its address, the batches it has been asked, and the releases it has been."""
+
+    base: str
+    requests: list[list[str]]
+    releases: list[int]
+
+
 @pytest.fixture
-def vep() -> Iterator[tuple[str, list[list[str]]]]:
-    """A VEP server on loopback: its address, and the batches it has been asked."""
+def vep() -> Iterator[Server]:
+    """A VEP server on loopback, at release 116 until a test appends another."""
     requests: list[list[str]] = []
-    handler = type("Handler", (_Vep,), {"requests": requests})
+    releases = [116]
+    handler = type("Handler", (_Vep,), {"requests": requests, "releases": releases})
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     try:
-        yield f"http://127.0.0.1:{server.server_port}", requests
+        yield Server(f"http://127.0.0.1:{server.server_port}", requests, releases)
     finally:
         server.shutdown()
         server.server_close()
@@ -110,10 +132,9 @@ def vep() -> Iterator[tuple[str, list[list[str]]]]:
 
 def test_a_notation_ensembl_cannot_read_is_its_own_refusal(
     tmp_path: pathlib.Path,
-    vep: tuple[str, list[list[str]]],
+    vep: Server,
 ) -> None:
-    base, _ = vep
-    oracle = consequences.Oracle(tmp_path, base=base, pause=0)
+    oracle = consequences.Oracle(tmp_path, base=vep.base, pause=0)
 
     annotations, refused = consequences.fetch(oracle, ["NC_T.1:g.1A>G", "BAD:g.2A>G", "NC_T.1:g.3A>G"], threads=1)
 
@@ -124,45 +145,91 @@ def test_a_notation_ensembl_cannot_read_is_its_own_refusal(
 
 def test_an_answer_kept_on_disk_is_not_asked_for_again(
     tmp_path: pathlib.Path,
-    vep: tuple[str, list[list[str]]],
+    vep: Server,
 ) -> None:
-    base, requests = vep
     notations = ["NC_T.1:g.1A>G", "NC_T.1:g.3A>G"]
-    consequences.fetch(consequences.Oracle(tmp_path, base=base, pause=0), notations, threads=1)
-    assert len(requests) == 1, "the first fetch asks once"
+    consequences.fetch(consequences.Oracle(tmp_path, base=vep.base, pause=0), notations, threads=1)
+    assert len(vep.requests) == 1, "the first fetch asks once"
 
-    annotations, _ = consequences.fetch(consequences.Oracle(tmp_path, base=base, pause=0), notations, threads=1)
+    annotations, _ = consequences.fetch(consequences.Oracle(tmp_path, base=vep.base, pause=0), notations, threads=1)
 
-    assert len(requests) == 1
+    assert len(vep.requests) == 1
     assert sorted(annotations) == notations
+
+
+def test_an_answer_kept_for_another_release_of_the_server_is_asked_for_again(
+    tmp_path: pathlib.Path,
+    vep: Server,
+) -> None:
+    notations = ["NC_T.1:g.1A>G"]
+    consequences.fetch(consequences.Oracle(tmp_path, base=vep.base, pause=0), notations, threads=1)
+    assert len(vep.requests) == 1, "the first fetch asks once"
+    vep.releases.append(117)
+
+    consequences.fetch(consequences.Oracle(tmp_path, base=vep.base, pause=0), notations, threads=1)
+
+    assert vep.requests == [notations, notations]
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["116", "117"]
+
+
+def test_the_answers_kept_for_a_release_are_read_without_asking_the_server(
+    tmp_path: pathlib.Path,
+    vep: Server,
+) -> None:
+    notations = ["NC_T.1:g.1A>G", "NC_T.1:g.3A>G"]
+    consequences.fetch(consequences.Oracle(tmp_path, base=vep.base, pause=0), notations, threads=1)
+    vep.releases.append(117)
+    kept = consequences.Oracle(tmp_path, kept="116", base="http://127.0.0.1:1", pause=0)
+
+    annotations, _ = consequences.fetch(kept, notations, threads=1)
+
+    assert sorted(annotations) == notations
+
+
+def test_a_notation_the_kept_answers_leave_out_is_an_error(
+    tmp_path: pathlib.Path,
+    vep: Server,
+) -> None:
+    consequences.fetch(consequences.Oracle(tmp_path, base=vep.base, pause=0), ["NC_T.1:g.1A>G"], threads=1)
+    kept = consequences.Oracle(tmp_path, kept="116", base=vep.base, pause=0)
+
+    with pytest.raises(RuntimeError, match=r"1 of 2 genomic descriptions have no answer kept .* NC_T\.1:g\.3A>G"):
+        consequences.fetch(kept, ["NC_T.1:g.1A>G", "NC_T.1:g.3A>G"], threads=1)
+
+    assert len(vep.requests) == 1
+
+
+def test_a_release_no_answers_are_kept_for_is_an_error(tmp_path: pathlib.Path) -> None:
+    with pytest.raises(FileNotFoundError, match="release 115"):
+        consequences.Oracle(tmp_path, kept="115")
 
 
 def test_a_notation_added_to_those_kept_is_asked_alone(
     tmp_path: pathlib.Path,
-    vep: tuple[str, list[list[str]]],
+    vep: Server,
 ) -> None:
-    base, requests = vep
-    consequences.fetch(consequences.Oracle(tmp_path, base=base, pause=0), ["NC_T.1:g.3A>G", "NC_T.1:g.5A>G"], threads=1)
+    oracle = consequences.Oracle(tmp_path, base=vep.base, pause=0)
+    consequences.fetch(oracle, ["NC_T.1:g.3A>G", "NC_T.1:g.5A>G"], threads=1)
 
     annotations, _ = consequences.fetch(
-        consequences.Oracle(tmp_path, base=base, pause=0),
+        consequences.Oracle(tmp_path, base=vep.base, pause=0),
         ["NC_T.1:g.1A>G", "NC_T.1:g.3A>G", "NC_T.1:g.5A>G"],
         threads=1,
     )
 
-    assert requests[1:] == [["NC_T.1:g.1A>G"]]
+    assert vep.requests[1:] == [["NC_T.1:g.1A>G"]]
     assert sorted(annotations) == ["NC_T.1:g.1A>G", "NC_T.1:g.3A>G", "NC_T.1:g.5A>G"]
 
 
 def test_a_request_the_server_holds_back_is_asked_again(
     tmp_path: pathlib.Path,
-    vep: tuple[str, list[list[str]]],
+    vep: Server,
 ) -> None:
-    base, requests = vep
+    oracle = consequences.Oracle(tmp_path, base=vep.base, pause=0)
 
-    annotations, _ = consequences.fetch(consequences.Oracle(tmp_path, base=base, pause=0), ["BUSY:g.1A>G"], threads=1)
+    annotations, _ = consequences.fetch(oracle, ["BUSY:g.1A>G"], threads=1)
 
-    assert requests == [["BUSY:g.1A>G"], ["BUSY:g.1A>G"]]
+    assert vep.requests == [["BUSY:g.1A>G"], ["BUSY:g.1A>G"]]
     assert list(annotations) == ["BUSY:g.1A>G"]
 
 
@@ -174,6 +241,11 @@ def row(description: str, ours: tuple[str, ...], theirs: tuple[str, ...], withou
     )
 
 
+def reading(written: str, protein: str, normalised: str | None = None) -> consequences.Reading:
+    """A reading of `written`, at its 3'-most position unless `normalised` says where that is."""
+    return consequences.Reading(written, normalised or written, protein)
+
+
 def test_the_report_counts_substitutions_apart_from_insertions_and_deletions(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -183,6 +255,7 @@ def test_the_report_counts_substitutions_apart_from_insertions_and_deletions(
             row("NM_T.1:c.5C>T", ("synonymous_variant",), ("missense_variant",)),
             row("NM_T.1:c.7del", ("frameshift_variant",), ("frameshift_variant",)),
         ],
+        {"NM_T.1:c.5C>T": reading("NM_T.1:c.5C>T", "NP_T.1:p.(Ala2=)")},
     )
 
     out = capsys.readouterr().out
@@ -194,17 +267,62 @@ def test_the_report_counts_a_refusal_by_its_reason(capsys: pytest.CaptureFixture
     refused = row("NM_T.1:c.4_5+1del", (), ("splice_donor_variant", "coding_sequence_variant"), "AcrossExonBorder")
     answered = row("NM_T.1:c.7del", ("frameshift_variant",), ("frameshift_variant",))
 
-    consequences.report([refused, answered])
+    consequences.report([refused, answered], {})
 
     out = capsys.readouterr().out
     assert "1   50.000%  AcrossExonBorder" in out
     assert "insertion or deletion: 2 compared, 1 answered by weaver" in out
 
 
-def test_a_difference_with_no_known_cause_is_named_by_its_terms() -> None:
-    kind = consequences.difference(row("NM_T.1:c.5C>T", ("synonymous_variant",), ("missense_variant",)))
+def test_the_report_counts_the_differences_of_no_established_kind_apart(capsys: pytest.CaptureFixture[str]) -> None:
+    by_choice = row("NM_T.1:c.7del", ("stop_gained", "frameshift_variant"), ("frameshift_variant",))
+    unexplained = row("NM_T.1:c.9del", ("frameshift_variant",), ("frameshift_variant", "splice_region_variant"))
 
-    assert kind == "weaver synonymous_variant / Ensembl missense_variant"
+    consequences.report(
+        [by_choice, unexplained],
+        {
+            "NM_T.1:c.7del": reading("NM_T.1:c.7del", "NP_T.1:p.(Tyr3Ter)"),
+            "NM_T.1:c.9del": reading("NM_T.1:c.9del", "NP_T.1:p.(Tyr3LeufsTer4)"),
+        },
+    )
+
+    assert "differences in the set of terms: 2, of which 1 of a kind established" in capsys.readouterr().out
+
+
+def test_a_difference_with_no_established_cause_is_other_and_named_by_its_terms() -> None:
+    kind = consequences.difference(
+        row("NM_T.1:c.5C>T", ("synonymous_variant",), ("missense_variant",)),
+        reading("NM_T.1:c.5C>T", "NP_T.1:p.(Ala2=)"),
+    )
+
+    assert kind == "other: weaver synonymous_variant / Ensembl missense_variant"
+
+
+def test_a_stop_gained_beside_a_frameshift_is_named_for_the_first_changed_residue() -> None:
+    kind = consequences.difference(
+        row("NM_T.1:c.7del", ("stop_gained", "frameshift_variant"), ("frameshift_variant",)),
+        reading("NM_T.1:c.7del", "NP_T.1:p.(Tyr3Ter)"),
+    )
+
+    assert kind == "frameshift whose first changed residue is a stop: weaver adds stop_gained"
+
+
+def test_a_stop_gained_beside_a_frameshift_that_first_adds_residues_is_another_kind() -> None:
+    kind = consequences.difference(
+        row("NM_T.1:c.7_8insGGGTAA", ("stop_gained", "frameshift_variant"), ("frameshift_variant",)),
+        reading("NM_T.1:c.7_8insGGGTAA", "NP_T.1:p.(Tyr3delinsTrpValTer)"),
+    )
+
+    assert kind == "frameshift that writes residues and then a stop: weaver adds stop_gained"
+
+
+def test_a_stop_gained_the_protein_consequence_does_not_show_is_other() -> None:
+    kind = consequences.difference(
+        row("NM_T.1:c.7del", ("stop_gained", "frameshift_variant"), ("frameshift_variant",)),
+        reading("NM_T.1:c.7del", "NP_T.1:p.(Tyr3LeufsTer4)"),
+    )
+
+    assert kind == "other: weaver stop_gained / Ensembl -"
 
 
 def test_a_difference_with_two_causes_names_both() -> None:
@@ -214,27 +332,50 @@ def test_a_difference_with_two_causes_names_both() -> None:
             ("stop_gained", "frameshift_variant", "splice_region_variant"),
             ("frameshift_variant",),
         ),
+        reading("NM_T.1:c.170dup", "NP_T.1:p.(Glu58Ter)"),
     )
 
     assert kind == (
         "frameshift whose first changed residue is a stop: weaver adds stop_gained; "
-        "duplication: Ensembl reads the copy before its range on the genome"
+        "insertion or deletion with more than one position: weaver reads the 3'-most in its exon"
     )
 
 
 def test_a_start_codon_difference_is_named_for_weavers_choice() -> None:
-    kind = consequences.difference(row("NM_T.1:c.2del", ("start_lost",), ("frameshift_variant", "start_lost")))
+    kind = consequences.difference(
+        row("NM_T.1:c.2del", ("start_lost",), ("frameshift_variant", "start_lost")),
+        reading("NM_T.1:c.2del", "NP_T.1:p.(Met1?)"),
+    )
 
-    assert kind == "start codon: weaver states start_lost alone"
+    assert kind == "start codon changed: weaver states start_lost alone"
 
 
-def test_a_delins_difference_in_the_terms_of_place_is_named_for_ensembls_reading() -> None:
+def test_a_start_retained_variant_of_ensembls_is_not_taken_for_the_start_codon_choice() -> None:
+    kind = consequences.difference(
+        row("NM_T.1:c.2del", ("start_lost",), ("start_retained_variant", "start_lost")),
+        reading("NM_T.1:c.2del", "NP_T.1:p.(Met1?)"),
+    )
+
+    assert kind == "other: weaver - / Ensembl start_retained_variant"
+
+
+def test_a_change_read_at_another_position_than_it_is_written_at_is_named_for_that() -> None:
+    kind = consequences.difference(
+        row("NM_T.1:c.222del", ("frameshift_variant",), ("frameshift_variant", "splice_region_variant")),
+        reading("NM_T.1:c.222del", "NP_T.1:p.(Pro75ArgfsTer6)", normalised="NM_T.1:c.224del"),
+    )
+
+    assert kind == "insertion or deletion with more than one position: weaver reads the 3'-most in its exon"
+
+
+def test_a_delins_difference_in_the_terms_of_place_is_other() -> None:
     kind = consequences.difference(
         row(
             "NM_T.1:c.4_5delinsTTTT",
             ("frameshift_variant", "splice_region_variant"),
             ("splice_donor_variant", "frameshift_variant", "intron_variant"),
         ),
+        reading("NM_T.1:c.4_5delinsTTTT", "NP_T.1:p.(Lys2PhefsTer9)"),
     )
 
-    assert kind == "delins: Ensembl compares it with the reference base by base, and reads added bases past its range"
+    assert kind == "other: weaver splice_region_variant / Ensembl intron_variant+splice_donor_variant"
