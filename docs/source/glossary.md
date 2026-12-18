@@ -252,6 +252,25 @@ itself.
 
 **Translation**: Reading a coding sequence codon by codon into residues.
 
+## Consequence terms
+
+**Consequence term**: A Sequence Ontology term for what a change does to a transcript or to its protein, such as
+`missense_variant`, spelled as Ensembl spells it. One change can carry several. It is not the protein consequence, which
+is a `p.` description. _Avoid_: effect, impact, molecular consequence; "consequence" alone for a term
+
+**Severity**: The order in which Ensembl ranks the consequence terms, most severe first.
+
+**Splice donor**, **splice acceptor**: The first two bases of an intron, and its last two.
+
+**Splice window**: A run of bases beside an exon border that Ensembl ties a consequence term to: the splice region, the
+donor region, the donor's fifth base and the polypyrimidine tract.
+
+**Flank**: The genome beyond a transcript's first or last base. A change within 5,000 bases of the transcript is
+upstream or downstream of it.
+
+**Refusal**: The reason weaver gives for stating no consequence terms for a change it can otherwise read, such as a
+change across an exon border.
+
 ## Equivalence
 
 **Equivalence**: Whether two descriptions say the same thing about a sequence: they make the same sequence and state the

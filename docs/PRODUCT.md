@@ -3,9 +3,9 @@
 ## What it is
 
 weaver is an HGVS engine. It parses a variant description, checks it against the reference it cites, projects it between
-transcript and genome, predicts its protein consequence, normalises it, renders it as SPDI and GA4GH VRS, and decides
-whether two descriptions name the same change. The core is Rust; the Python package wraps it with typed exceptions and a
-protocol for data access, so it needs no database.
+transcript and genome, predicts its protein consequence, states its consequence terms on a transcript, normalises it,
+renders it as SPDI and GA4GH VRS, and decides whether two descriptions name the same change. The core is Rust; the
+Python package wraps it with typed exceptions and a protocol for data access, so it needs no database.
 
 ```text
 "NM_000051.3:c.123A>G" ──parse──▶ Variant ──project / normalise / judge──▶ Variant, SPDI, VRS, verdict
@@ -40,8 +40,8 @@ defined in [`source/glossary.md`](source/glossary.md).
 ## Shape
 
 - **Core** (`hgvs-weaver/`, the `hgvs-weaver` crate): grammar, position types, `TranscriptMapper`, `VariantMapper`,
-  normalisation, protein consequences, canonical alleles, equivalence. Everything the engine decides lives here and is
-  tested here.
+  normalisation, protein consequences, consequence terms, canonical alleles, equivalence. Everything the engine decides
+  lives here and is tested here.
 - **Binding** (the root crate, `weaver._weaver`): pyo3 over the core, with the Python-visible surface declared in
   `weaver/_weaver.pyi`. The Python package adds the `DataProvider`, `Refget` and `TranscriptSearch` protocols and the
   commands.

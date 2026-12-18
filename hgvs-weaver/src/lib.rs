@@ -243,6 +243,7 @@ pub mod cigar;
 pub mod cis;
 mod cis_protein;
 mod cis_vrs;
+pub mod consequence;
 pub mod consistent;
 pub mod coords;
 pub mod data;
@@ -264,6 +265,7 @@ pub mod utils;
 pub mod vrs;
 
 // Re-exports for public usage
+pub use consequence::ConsequenceTerm;
 pub use coords::SequenceVariant;
 pub use data::{DataProvider, IdentifierKind, TranscriptData, TranscriptSearch};
 pub use equivalence::VariantEquivalence;

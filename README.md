@@ -8,9 +8,10 @@ Registered on PyPI as `hgvs-weaver`. Registered on Crates.io as `hgvs-weaver`.
 
 ## Overview
 
-`weaver` parses HGVS descriptions, projects them between coordinate systems, predicts protein consequences, normalises
-them, renders them as SPDI and GA4GH VRS, and decides whether two descriptions name the same change. The core is Rust;
-the Python package wraps it with typed exceptions and protocol-based data access, so it needs no database.
+`weaver` parses HGVS descriptions, projects them between coordinate systems, predicts protein consequences, states
+consequence terms, normalises them, renders them as SPDI and GA4GH VRS, and decides whether two descriptions name the
+same change. The core is Rust; the Python package wraps it with typed exceptions and protocol-based data access, so it
+needs no database.
 
 ### What it does
 
@@ -26,6 +27,11 @@ the Python package wraps it with typed exceptions and protocol-based data access
   changes written 3'-most, frameshifts with the distance to the new stop, stop losses as extensions, a stop formed
   inside inserted bases, selenocysteine `TGA` not read as a stop, the declared CDS end as the reference stop; a change
   to the start codon gives `p.(Met1?)`, a deleted CDS `p.0?`.
+- **Consequence terms** for a `c.` or `n.` description on its transcript, in the Sequence Ontology terms Ensembl VEP
+  reports and in its order of severity: the coding terms from the same codon reading as the protein consequence, the
+  splice terms by Ensembl's windows, and the UTR, intron, non-coding, upstream and downstream terms from the position
+  written. A change whose terms depend on how the transcript is then spliced, or on an alignment gap, is refused with a
+  typed reason, not given a fallback term. [How they are read](docs/source/consequence_terms.md).
 - **Normalisation** by the 3' rule, cyclic over repeats, with insertions that repeat their neighbours written as
   duplications and a delins reduced to the edit it is first; on a transcript nothing moves across an exon junction; the
   bases an edit states are written bare; intronic edits and uncertain positions are left as written. **Written bases and
@@ -298,6 +304,34 @@ Transcripts absent from the RefSeq annotation (LRG, superseded versions): 1,126 
 | :------------------ | :-------------------: | :----------------------: |
 | **weaver Match**    |        97,724         |          1,044           |
 | **weaver Mismatch** |           2           |          1,230           |
+
+#### Consequence Terms against Ensembl VEP
+
+`weaver.cli.consequences` projects each description of the same sample to the genome, puts the genomic descriptions to
+Ensembl's public VEP server over its RefSeq transcripts, and compares the terms where Ensembl annotates the same
+transcript version. The server's answers are kept on disk as they came, so a rerun asks only what is missing; the first
+run makes about 500 requests and takes about forty minutes.
+
+```sh
+uv run --group gate python -m weaver.cli.consequences \
+    --store data/gate/store --genome data/gate/genome \
+    --variants data/clinvar_variants_100k.tsv \
+    --oracle data/consequence-oracle --every-transcript
+```
+
+Against Ensembl release 116, on the description's own transcript:
+
+|                           |  Substitutions   | Insertions, deletions, duplications, delins |
+| :------------------------ | :--------------: | :-----------------------------------------: |
+| Compared                  |      92,625      |                    5,799                    |
+| Refused by weaver         |        1         |                      2                      |
+| The same set of terms     | 92,623 (99.999%) |               5,495 (94.79%)                |
+| The same most severe term |  92,624 (100%)   |               5,509 (95.03%)                |
+
+Most of the differences are one recorded choice, a frameshift whose first changed residue is a stop being a
+`stop_gained` too. The comparison on every transcript Ensembl annotates, 1.2 million pairs that reach introns, UTRs and
+non-coding transcripts, and each kind of difference with its count are in
+[the design's appendix](docs/source/consequence_terms.md#appendix-agreement-with-ensembl-vep).
 
 ## Type stubs
 

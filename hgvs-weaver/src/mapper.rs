@@ -3679,7 +3679,7 @@ impl<'a> VariantMapper<'a> {
 
     /// [`check_transcript_stated`](Self::check_transcript_stated) with the
     /// transcript's mapper in hand.
-    fn check_transcript_stated_on<V: TranscriptVariant>(
+    pub(crate) fn check_transcript_stated_on<V: TranscriptVariant>(
         &self,
         v: &V,
         am: &TranscriptMapper,

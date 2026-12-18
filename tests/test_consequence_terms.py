@@ -1,0 +1,85 @@
+"""The binding of consequence terms: Ensembl's spelling as strings, and the refusal as an error that carries it."""
+
+from __future__ import annotations
+
+import typing
+
+import pytest
+
+import weaver
+
+TRANSCRIPT = "ATGAAGGCCTAA"  # Met Lys Ala Ter; c.1 to c.5 in exon 1, c.6 to c.12 in exon 2
+INTRON = "GTAAGTCCATTCAGGACCTTTTCTCTACAG"
+GENOME = "C" * 10 + TRANSCRIPT[:5] + INTRON + TRANSCRIPT[5:] + "C" * 10
+
+
+class Provider:
+    """NM_T.1, two exons on NC_T.1 at g.11 to g.15 and g.46 to g.52."""
+
+    def get_transcript(self, ac: str, _ref: str | None) -> dict[str, typing.Any]:
+        return {
+            "ac": ac,
+            "gene": "TEST",
+            "cds_start_index": 0,
+            "cds_end_index": 11,
+            "strand": 1,
+            "reference_accession": "NC_T.1",
+            "exons": [
+                {
+                    "transcript_start": 0,
+                    "transcript_end": 5,
+                    "reference_start": 10,
+                    "reference_end": 14,
+                    "alt_strand": 1,
+                    "cigar": "5=",
+                },
+                {
+                    "transcript_start": 5,
+                    "transcript_end": 12,
+                    "reference_start": 45,
+                    "reference_end": 51,
+                    "alt_strand": 1,
+                    "cigar": "7=",
+                },
+            ],
+        }
+
+    def get_seq(self, ac: str, start: int, end: int | None, _kind: str) -> str:
+        sequence = GENOME if ac == "NC_T.1" else TRANSCRIPT
+        return sequence[max(start, 0) : end]
+
+    def get_identifier_type(self, identifier: str) -> weaver.IdentifierType:
+        if identifier.startswith("NC_"):
+            return weaver.IdentifierType.GenomicAccession
+        return weaver.IdentifierType.TranscriptAccession
+
+
+@pytest.fixture
+def mapper() -> weaver.VariantMapper:
+    return weaver.VariantMapper(Provider())
+
+
+def test_the_terms_are_ensembls_spellings_most_severe_first(mapper: weaver.VariantMapper) -> None:
+    terms = mapper.consequence_terms(weaver.parse("NM_T.1:c.7G>T"))
+
+    assert terms == ["missense_variant", "splice_region_variant"]
+
+
+def test_a_refused_change_carries_its_description_and_the_refusal(mapper: weaver.VariantMapper) -> None:
+    with pytest.raises(weaver.NoConsequenceTermsError, match="exon border") as raised:
+        mapper.consequence_terms(weaver.parse("NM_T.1:c.5_5+1insT"))
+
+    assert raised.value.description == "NM_T.1:c.5_5+1insT"
+    assert raised.value.refusal == weaver.ConsequenceRefusal.AcrossExonBorder
+
+
+def test_a_cis_allele_is_refused_as_one(mapper: weaver.VariantMapper) -> None:
+    with pytest.raises(weaver.NoConsequenceTermsError) as raised:
+        mapper.consequence_terms(weaver.parse("NM_T.1:c.[7G>T;8C>T]"))
+
+    assert raised.value.refusal == weaver.ConsequenceRefusal.CisAllele
+
+
+def test_a_genomic_description_is_a_value_error(mapper: weaver.VariantMapper) -> None:
+    with pytest.raises(ValueError, match="coding description"):
+        mapper.consequence_terms(weaver.parse("NC_T.1:g.12T>C"))

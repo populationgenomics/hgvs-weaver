@@ -1,3 +1,4 @@
+use ::hgvs_weaver::consequence::Refusal;
 use ::hgvs_weaver::error::{ReferenceUse, ResidueToken};
 use ::hgvs_weaver::{
     DataProvider, HgvsError, IdentifierKind, SequenceVariant, TranscriptData, TranscriptSearch,
@@ -466,6 +467,90 @@ impl CisMemberError {
     }
 }
 
+#[pyclass(name = "ConsequenceRefusal", module = "weaver._weaver", from_py_object)]
+#[doc = "Why VariantMapper.consequence_terms states no terms for a change.\n\nAcrossExonBorder: the change covers bases on both sides of an exon border, or is an insertion written between an\nexon's border and the base beyond it or between two exons; the transcript's first and last bases are borders too.\nWholeExon: it removes every base of an exon, or replaces them by another number of bases. AcrossStartCodon: it is\nwritten from the 5'UTR into the coding sequence, leaves the start codon in place and changes a coding base, or is\nwritten into a first codon at which translation does not start. AcrossStopCodon: it reaches the stop codon and\ndoes more than lose it or add residues before it. AlignmentGap: it touches bases only one of the transcript record\nand the genome holds, or has such bases between it and an exon border. ReadThroughStop: its coding sequence reads\nthrough a stop codon other than a selenocysteine TGA. OpenCds: the coding sequence is open at an end. NoStopCodon:\nthe coding sequence is not declared to end at a stop codon. BeyondFlank: it lies more than 5,000 bases from the\ntranscript. CisAllele: the description is a cis allele, whose members are read one at a time."]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PyConsequenceRefusal {
+    AcrossExonBorder,
+    WholeExon,
+    AcrossStartCodon,
+    AcrossStopCodon,
+    AlignmentGap,
+    ReadThroughStop,
+    OpenCds,
+    NoStopCodon,
+    BeyondFlank,
+    CisAllele,
+}
+
+/// `refusal` as Python sees it; `None` for a refusal added to the core
+/// without a member here.
+fn consequence_refusal(refusal: Refusal) -> Option<PyConsequenceRefusal> {
+    match refusal {
+        Refusal::AcrossExonBorder => Some(PyConsequenceRefusal::AcrossExonBorder),
+        Refusal::WholeExon => Some(PyConsequenceRefusal::WholeExon),
+        Refusal::AcrossStartCodon => Some(PyConsequenceRefusal::AcrossStartCodon),
+        Refusal::AcrossStopCodon => Some(PyConsequenceRefusal::AcrossStopCodon),
+        Refusal::AlignmentGap => Some(PyConsequenceRefusal::AlignmentGap),
+        Refusal::ReadThroughStop => Some(PyConsequenceRefusal::ReadThroughStop),
+        Refusal::OpenCds => Some(PyConsequenceRefusal::OpenCds),
+        Refusal::NoStopCodon => Some(PyConsequenceRefusal::NoStopCodon),
+        Refusal::BeyondFlank => Some(PyConsequenceRefusal::BeyondFlank),
+        Refusal::CisAllele => Some(PyConsequenceRefusal::CisAllele),
+        _ => None,
+    }
+}
+
+#[pymethods]
+impl PyConsequenceRefusal {
+    fn __reduce__<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, pyo3::types::PyTuple>> {
+        let getattr = slf.py().import("builtins")?.getattr("getattr")?;
+        let name = format!("{:?}", *slf.borrow());
+        (getattr, (slf.as_any().get_type(), name)).into_pyobject(slf.py())
+    }
+    fn __repr__(&self) -> String {
+        format!("ConsequenceRefusal.{:?}", self)
+    }
+    fn __eq__(&self, other: &Self) -> bool {
+        self == other
+    }
+    fn __hash__(&self) -> u64 {
+        let mut s = std::collections::hash_map::DefaultHasher::new();
+        std::hash::Hash::hash(self, &mut s);
+        std::hash::Hasher::finish(&s)
+    }
+}
+
+#[doc = "A change on a transcript whose consequence terms are not stated.\n\nrefusal is why, for the change written description. No term is given in their place."]
+#[pyclass(extends = HGVSError, weakref, module = "weaver._weaver")]
+pub struct NoConsequenceTermsError {
+    message: String,
+    #[pyo3(get)]
+    description: String,
+    #[pyo3(get)]
+    refusal: PyConsequenceRefusal,
+}
+
+#[pymethods]
+impl NoConsequenceTermsError {
+    #[new]
+    fn new(
+        message: String,
+        description: String,
+        refusal: PyConsequenceRefusal,
+    ) -> PyClassInitializer<Self> {
+        PyClassInitializer::from(HGVSError).add_subclass(NoConsequenceTermsError {
+            message,
+            description,
+            refusal,
+        })
+    }
+
+    fn __str__(&self) -> &str {
+        &self.message
+    }
+}
+
 pyo3::create_exception!(
     weaver._weaver,
     NoProteinStatementError,
@@ -578,6 +663,17 @@ fn py_error(e: &HgvsError, context: String) -> PyErr {
             member,
             source,
         } => cis_member_error(context, allele, *index, member, source),
+        HgvsError::NoConsequenceTerms {
+            description,
+            refusal,
+        } => match consequence_refusal(*refusal) {
+            Some(refusal) => PyErr::new::<NoConsequenceTermsError, _>((
+                context + &e.to_string(),
+                description.clone(),
+                refusal,
+            )),
+            None => PyErr::new::<HGVSError, _>(context + &e.to_string()),
+        },
         // HgvsError is non_exhaustive; a variant added without its own arm is
         // still raised, as the base class, with its message.
         other => PyErr::new::<HGVSError, _>(context + &other.to_string()),
@@ -1587,6 +1683,26 @@ impl PyVariantMapper {
         Ok(PyVariant { inner })
     }
 
+    #[pyo3(signature = (var))]
+    #[doc = "States the consequence terms of a coding (c.) or non-coding (n.) description on its transcript.\n\nThe terms are the Sequence Ontology terms Ensembl's Variant Effect Predictor reports for a transcript,\nspelled as Ensembl spells them and most severe first by its order: every term that holds, so a change\nbeside an exon border carries a splice term with its coding term. Where the change lies is read from the\npositions written, a duplication as the insertion after its last base. What it does to the protein is\nread from the edited transcript's codons, as c_to_p reads it. A change whose terms neither reading\nsettles raises NoConsequenceTermsError; no term stands in for one that is not known.\n\nArgs:\n    var: The coding or non-coding Variant.\n\nReturns:\n    The terms, most severe first; never empty.\n\nRaises:\n    ValueError: If var is neither a c. nor an n. description, nor a cis allele of them.\n    NoConsequenceTermsError: If the terms are not stated: its refusal says why.\n    UnsupportedOperationError: If var is not one change of written bases at an exact position: an\n        identity, an uncertain position, bases known only by their count or written as N, a repeat,\n        a copy number or a conversion. Also if the transcript is placed on no genome, whose exons\n        are then not known.\n    ReferenceMismatchError: If a base var writes is not what its reference holds.\n    PositionOutsideSequenceError: If a position lies past the transcript's last base, or an intronic\n        one counts its offset from a base that is not an exon border, or lies past the end of its\n        intron.\n    HGVSError: If the transcript or a sequence cannot be read."]
+    fn consequence_terms(&self, _py: Python, var: &PyVariant) -> PyResult<Vec<&'static str>> {
+        let on_a_transcript = match &var.inner {
+            SequenceVariant::Coding(_) | SequenceVariant::NonCoding(_) => true,
+            SequenceVariant::CisPhased(c) => matches!(c.coordinate_type(), "c" | "n"),
+            _ => false,
+        };
+        if !on_a_transcript {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "Expected a coding description (c.) or a non-coding description (n.)",
+            ));
+        }
+        let terms = self
+            .mapper()
+            .consequence_terms(&var.inner)
+            .map_err(map_hgvs_error)?;
+        Ok(terms.into_iter().map(|term| term.as_str()).collect())
+    }
+
     #[pyo3(signature = (var_c, protein_ac=None))]
     #[doc = "Returns the GA4GH VRS 2.0 Allele of a coding description's protein consequence, on the protein sequence.\n\nThe residues from the first change to the end of the protein become the\nresidues the edited transcript encodes, up to its new stop, then the allele\nis canonicalised. Unlike to_vrs on a p. description this covers frameshifts,\nextensions and stop losses. The predicted p. description is carried as an\nhgvs.p expression.\n\nArgs:\n    var_c: The coding Variant.\n    protein_ac: Optional protein accession; else the protein the provider names for the transcript.\n\nRaises:\n    ValueError: If var_c is not a coding description.\n    HGVSError: If the consequence is a statement (p.?, p.(Met1?)), or the translated CDS is not the protein the provider serves."]
     fn protein_vrs<'py>(
@@ -1837,6 +1953,7 @@ fn _weaver(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyAccessionStatus>()?;
     m.add_class::<PyAccessionTag>()?;
     m.add_class::<PyConsistentVariant>()?;
+    m.add_class::<PyConsequenceRefusal>()?;
     m.add("HGVSError", m.py().get_type::<HGVSError>())?;
     m.add("ParseError", m.py().get_type::<ParseError>())?;
     m.add(
@@ -1892,6 +2009,10 @@ fn _weaver(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add(
         "NoProteinStatementError",
         m.py().get_type::<NoProteinStatementError>(),
+    )?;
+    m.add(
+        "NoConsequenceTermsError",
+        m.py().get_type::<NoConsequenceTermsError>(),
     )?;
     Ok(())
 }
