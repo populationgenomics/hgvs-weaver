@@ -356,14 +356,6 @@ impl Reading {
         )
     }
 
-    /// The reference's bases that differ, `[start, end)` in the coding
-    /// sequence, once the bases the two sequences share at either end are
-    /// taken off: empty, in front of `start`, for an insertion, which lies at
-    /// its 3'-most place.
-    pub(crate) fn changed_reference_bases(&self) -> (usize, usize) {
-        (self.changed_start, self.changed_ref_end)
-    }
-
     /// Whether the reference reads through a stop codon other than `TGA`
     /// before its stop. The edited sequence is read through a `TGA` the two
     /// share and through no other stop codon, so a change on such a reference
@@ -373,12 +365,6 @@ impl Reading {
             self.ref_aa[j] == 'U'
                 && !self.change.coding[3 * j..3 * j + 3].eq_ignore_ascii_case("TGA")
         })
-    }
-
-    /// The index in the coding sequence of the first base of the reference
-    /// stop's codon; `None` for a reference that reads off its end.
-    pub(crate) fn stop_codon_start(&self) -> Option<usize> {
-        (self.stop < self.ref_aa.len()).then_some(3 * self.stop)
     }
 
     /// Where the alternate protein ends: its first stop.

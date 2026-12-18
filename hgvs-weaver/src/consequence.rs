@@ -149,10 +149,11 @@ refusals! {
     /// sides of the coding sequence's first base. Where translation then
     /// starts is not predicted.
     AcrossStartCodon,
-    /// The change alters the stop codon so that the stop is lost, and also
-    /// changes a residue before it; or it changes the protein at the stop
-    /// codon and neither loses the stop nor only adds residues in frame
-    /// before it.
+    /// The change adds or removes bases and touches the stop codon, or can
+    /// be written so that it touches or abuts it, or it lies in the coding
+    /// sequence and leaves every residue before the stop as it was; or it
+    /// writes as many bases as it replaces, loses the stop and also changes a
+    /// residue before it.
     AcrossStopCodon,
     /// The change touches bases only one of the transcript record and the
     /// genome holds, so it is not one change on both; or such bases lie
@@ -199,7 +200,8 @@ impl fmt::Display for Refusal {
                  predicted"
             }
             Refusal::AcrossStopCodon => {
-                "reaches the stop codon and does more than lose it or add residues before it"
+                "adds or removes bases at the stop codon or without changing a residue before \
+                 it, or loses the stop and changes a residue before it too"
             }
             Refusal::AlignmentGap => {
                 "touches bases only one of the transcript record and the genome holds, or has \
@@ -723,20 +725,38 @@ fn written_back(
 }
 
 /// The terms for what a coding change does to the protein, from the core's
-/// reading of it alone, so that every spelling of the change has them.
-/// `differs_in_stop_codon` says, for a change of as many bases as it
-/// replaces, whether a base of the stop codon is among those that differ.
+/// reading of it. A change of as many bases as it replaces is read wherever
+/// it lies; `differs_in_stop_codon` says whether a base of the stop codon is
+/// among those that differ. A change of the transcript's length lies clear
+/// of the start codon and of the stop codon, and is refused where it leaves
+/// every residue before the stop as it was.
 fn protein_terms(
     reading: &Reading,
     differs_in_stop_codon: bool,
 ) -> Result<Vec<ConsequenceTerm>, Refusal> {
     use ConsequenceTerm::*;
-    if reading.changes_start() {
-        return Ok(vec![StartLost]);
-    }
     let (removed, added) = reading.bases_changed();
-    let same_length = removed == added;
-    let in_frame_kind = if !reading.in_frame() {
+    if removed == added {
+        return Ok(vec![if reading.changes_start() {
+            StartLost
+        } else if reading.unchanged() && differs_in_stop_codon {
+            StopRetainedVariant
+        } else if reading.unchanged() {
+            SynonymousVariant
+        } else if reading.makes_stop() {
+            StopGained
+        } else if !reading.loses_stop() {
+            MissenseVariant
+        } else if reading.changes_before_stop() {
+            return Err(Refusal::AcrossStopCodon);
+        } else {
+            StopLost
+        }]);
+    }
+    if reading.unchanged() || !reading.changes_before_stop() {
+        return Err(Refusal::AcrossStopCodon);
+    }
+    let mut terms = vec![if !reading.in_frame() {
         FrameshiftVariant
     } else if removed == 0 {
         InframeInsertion
@@ -744,56 +764,7 @@ fn protein_terms(
         InframeDeletion
     } else {
         ProteinAlteringVariant
-    };
-    if reading.unchanged() {
-        let (from, to) = reading.changed_reference_bases();
-        let at_stop_codon = if same_length {
-            differs_in_stop_codon
-        } else {
-            reading
-                .stop_codon_start()
-                .is_some_and(|stop| to > stop || (from == to && from >= stop))
-        };
-        return Ok(vec![if at_stop_codon {
-            StopRetainedVariant
-        } else if same_length {
-            SynonymousVariant
-        } else {
-            in_frame_kind
-        }]);
-    }
-    if same_length {
-        if reading.makes_stop() {
-            return Ok(vec![StopGained]);
-        }
-        if !reading.loses_stop() {
-            return Ok(vec![MissenseVariant]);
-        }
-        return if reading.changes_before_stop() {
-            Err(Refusal::AcrossStopCodon)
-        } else {
-            Ok(vec![StopLost])
-        };
-    }
-    if !reading.changes_before_stop() {
-        // The first residue to change is the stop: lost, or still read after
-        // residues added in frame before it.
-        return if reading.loses_stop() {
-            Ok(vec![StopLost])
-        } else if reading.in_frame() && removed == 0 {
-            Ok(vec![InframeInsertion])
-        } else {
-            Err(Refusal::AcrossStopCodon)
-        };
-    }
-    // With the stop lost, the bases added or removed past the last residue
-    // count for nothing in the frame.
-    let (_, to) = reading.changed_reference_bases();
-    let reaches_the_stop_codon = reading.stop_codon_start().is_some_and(|stop| to > stop);
-    if reading.loses_stop() && (reading.in_frame() || reaches_the_stop_codon) {
-        return Err(Refusal::AcrossStopCodon);
-    }
-    let mut terms = vec![in_frame_kind];
+    }];
     if reading.makes_stop() {
         terms.push(StopGained);
     }
@@ -1402,21 +1373,18 @@ impl VariantMapper<'_> {
                 alt: String::from_utf8_lossy(added).into_owned(),
             },
         };
-        let edited = format!(
-            "{}{}{}",
-            &record[..edit.start],
-            edit.alt,
-            &record[edit.end..]
-        );
-        let (edited, reference) = (edited.as_bytes(), record.as_bytes());
-        let through_the_stop = &reference[..=cds_end];
         // A change of the transcript's length is read by its codons only
-        // where no way of writing it touches the start codon or abuts it.
+        // where no way of writing it touches the start codon or the stop
+        // codon, or abuts one.
         let alters_length = !matches!(change, Change::Rewritten { .. });
-        let reaches_the_start_codon = alters_length
-            && everywhere
-                .iter()
-                .any(|e| e.reaches(cds_start as i64, cds_start as i64 + 2));
+        let reaches_codon = |last: usize| {
+            alters_length
+                && everywhere
+                    .iter()
+                    .any(|e| e.reaches(last as i64 - 2, last as i64))
+        };
+        let (reaches_the_start_codon, reaches_the_stop_codon) =
+            (reaches_codon(cds_start + 2), reaches_codon(cds_end));
         if to < cds_start && !reaches_the_start_codon {
             if transcript.cds_start != CdsStart::Initiator {
                 return Err(Refusal::OpenCds.into());
@@ -1424,11 +1392,7 @@ impl VariantMapper<'_> {
             terms.insert(FivePrimeUtrVariant);
             return Ok(terms);
         }
-        // It still begins with everything through the stop codon: the change
-        // is after the coding sequence.
-        if edited.len() >= through_the_stop.len()
-            && edited[..through_the_stop.len()].eq_ignore_ascii_case(through_the_stop)
-        {
+        if from > cds_end && !reaches_the_stop_codon {
             end_is_known()?;
             terms.insert(ThreePrimeUtrVariant);
             return Ok(terms);
@@ -1440,7 +1404,10 @@ impl VariantMapper<'_> {
         if from < cds_start || reaches_the_start_codon {
             return Err(Refusal::AcrossStartCodon.into());
         }
-        if edit.end > cds_end + 1 {
+        if reaches_the_stop_codon {
+            return Err(Refusal::AcrossStopCodon.into());
+        }
+        if to > cds_end {
             terms.insert(ThreePrimeUtrVariant);
         }
         let reading = Reading::new(CodingChange {
@@ -1459,11 +1426,10 @@ impl VariantMapper<'_> {
         if reading.reads_through_another_stop() {
             return Err(Refusal::ReadThroughStop.into());
         }
-        let differs_in_stop_codon = reading.stop_codon_start().is_some_and(|stop| {
-            let first = (cds_start + stop) as i64;
-            matches!(change, Change::Rewritten { .. })
-                && on_record.iter().any(|e| e.within(first, first + 2))
-        });
+        let differs_in_stop_codon = !alters_length
+            && on_record
+                .iter()
+                .any(|e| e.within(cds_end as i64 - 2, cds_end as i64));
         terms.extend(protein_terms(&reading, differs_in_stop_codon)?);
         Ok(terms)
     }

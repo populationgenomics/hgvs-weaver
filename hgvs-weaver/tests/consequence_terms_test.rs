@@ -349,8 +349,6 @@ has_the_terms! {
         "NM_F.1:c.18_19del" => ["frameshift_variant", "splice_region_variant"];
     the_same_deletion_written_as_a_delins:
         "NM_F.1:c.16_18delinsC" => ["frameshift_variant", "splice_region_variant"];
-    a_frameshift_that_leaves_the_protein_as_it_was_is_still_a_frameshift:
-        "NM_SF.1:c.9_12del" => ["frameshift_variant"];
     a_frameshift_that_changes_the_last_residue_and_keeps_the_stop_codons_bases:
         "NM_F.1:c.23del" => ["frameshift_variant", "splice_region_variant"];
     a_frameshift_whose_first_changed_residue_is_a_stop_is_also_stop_gained:
@@ -359,8 +357,6 @@ has_the_terms! {
         "NM_F.1:c.13_15del" => ["inframe_deletion"];
     a_deletion_of_three_bases_across_two_codons_is_an_inframe_deletion:
         "NM_F.1:c.14_16del" => ["inframe_deletion"];
-    a_deletion_of_the_last_codon_that_could_be_written_into_the_stop_codon:
-        "NM_TT.1:c.7_9del" => ["inframe_deletion"];
     an_insertion_of_a_codon_is_an_inframe_insertion:
         "NM_F.1:c.15_16insGGG" => ["inframe_insertion"];
     a_duplication_of_a_codon_is_an_inframe_insertion:
@@ -376,28 +372,10 @@ has_the_terms! {
         "NM_F.1:c.-4_-3del" => ["5_prime_UTR_variant"];
     an_insertion_in_the_5_utr_that_no_spelling_brings_to_the_start_codon:
         "NM_F.1:c.-3_-2insG" => ["5_prime_UTR_variant"];
-    a_deletion_inside_the_stop_codon_that_loses_it_is_stop_lost:
-        "NM_F.1:c.26del" => ["stop_lost"];
-    a_deletion_into_the_stop_codon_that_leaves_the_last_residue_is_stop_lost:
-        "NM_F.1:c.24_26del" => ["stop_lost", "splice_region_variant"];
-    an_insertion_before_the_stop_codon_that_loses_it_is_stop_lost:
-        "NM_F.1:c.24_25insT" => ["stop_lost"];
-    the_same_insertion_written_as_a_duplication_in_the_stop_codon_is_stop_lost:
-        "NM_F.1:c.25dup" => ["stop_lost"];
-    a_codon_inserted_before_the_stop_codon_is_an_inframe_insertion:
-        "NM_F.1:c.24_25insTGG" => ["inframe_insertion"];
-    the_same_codon_written_inside_the_stop_codon_is_an_inframe_insertion:
-        "NM_F.1:c.25_26insGGT" => ["inframe_insertion"];
-    an_insertion_that_makes_the_stop_codon_another_stop_codon_is_stop_retained:
-        "NM_F.1:c.25_26insAG" => ["stop_retained_variant"];
-    a_deletion_from_the_stop_codon_into_the_3_utr_is_stop_lost_in_the_3_utr:
-        "NM_F.1:c.26_*2del" => ["stop_lost", "3_prime_UTR_variant"];
-    an_insertion_after_the_stop_codon_is_in_the_3_utr:
-        "NM_F.1:c.27_*1insA" => ["3_prime_UTR_variant"];
-    the_same_insertion_written_inside_the_stop_codon_is_in_the_3_utr:
-        "NM_F.1:c.26_27insA" => ["3_prime_UTR_variant"];
-    the_same_insertion_written_as_a_duplication_of_the_stop_codons_last_base:
-        "NM_F.1:c.27dup" => ["3_prime_UTR_variant"];
+    a_deletion_in_the_3_utr_that_no_spelling_brings_to_the_stop_codon:
+        "NM_F.1:c.*2_*3del" => ["3_prime_UTR_variant"];
+    an_insertion_in_the_3_utr_that_no_spelling_brings_to_the_stop_codon:
+        "NM_F.1:c.*2_*3insA" => ["3_prime_UTR_variant"];
 
     a_change_in_the_5_utr_is_a_5_prime_utr_variant:
         "NM_F.1:c.-3A>G" => ["5_prime_UTR_variant"];
@@ -617,6 +595,34 @@ is_refused! {
         "NM_INT.1:c.-2_2del" => AcrossStartCodon;
     an_insertion_before_a_first_codon_that_does_not_initiate:
         "NM_INT.1:c.-1_1insGCC" => AcrossStartCodon;
+    a_deletion_inside_the_stop_codon:
+        "NM_F.1:c.26del" => AcrossStopCodon;
+    a_deletion_into_the_stop_codon_that_leaves_the_last_residue:
+        "NM_F.1:c.24_26del" => AcrossStopCodon;
+    a_deletion_of_the_last_codon_that_could_be_written_into_the_stop_codon:
+        "NM_TT.1:c.7_9del" => AcrossStopCodon;
+    a_deletion_from_the_stop_codon_into_the_3_utr:
+        "NM_F.1:c.26_*2del" => AcrossStopCodon;
+    an_insertion_between_the_last_codon_and_the_stop_codon:
+        "NM_F.1:c.24_25insT" => AcrossStopCodon;
+    a_codon_inserted_between_the_last_codon_and_the_stop_codon:
+        "NM_F.1:c.24_25insTGG" => AcrossStopCodon;
+    a_duplication_in_the_stop_codon:
+        "NM_F.1:c.25dup" => AcrossStopCodon;
+    an_insertion_that_makes_the_stop_codon_another_stop_codon:
+        "NM_F.1:c.25_26insAG" => AcrossStopCodon;
+    an_insertion_between_the_stop_codon_and_the_3_utr:
+        "NM_F.1:c.27_*1insA" => AcrossStopCodon;
+    the_same_insertion_written_as_a_duplication_of_the_stop_codons_last_base:
+        "NM_F.1:c.27dup" => AcrossStopCodon;
+    a_delins_of_the_base_before_the_stop_codon_by_more_bases:
+        "NM_F.1:c.24delinsATAAT" => AcrossStopCodon;
+    an_insertion_in_the_last_codon_that_makes_a_stop_and_leaves_the_protein:
+        "NM_F.1:c.23_24insATAA" => AcrossStopCodon;
+    an_insertion_in_frame_in_the_last_codon_that_makes_a_stop_and_leaves_the_protein:
+        "NM_F.1:c.23_24insATAACC" => AcrossStopCodon;
+    a_frameshift_that_leaves_the_protein_as_it_was:
+        "NM_SF.1:c.9_12del" => AcrossStopCodon;
     a_frameshift_that_changes_the_last_residue_and_removes_a_base_of_the_stop_codon:
         "NM_F.1:c.23_26del" => AcrossStopCodon;
     a_frameshift_from_the_last_codon_through_the_stop_codon_into_the_3_utr:
@@ -1245,8 +1251,9 @@ fn indel_terms(coding: &str, edited: &str) -> Vec<&'static str> {
         (true, false) => "inframe_deletion",
     };
     match first {
-        // The stop itself is the first to change: no stop is read there.
-        Some(i) if i == was.len() && !in_frame => vec!["stop_lost"],
+        // No residue before the stop changes.
+        None => vec!["AcrossStopCodon"],
+        Some(i) if i == was.len() => vec!["AcrossStopCodon"],
         // A stop of the edit's making, not the reference's read earlier.
         Some(i) if i == is.len() && stops && (!in_frame || is.len() + 1 < was.len()) => {
             vec!["stop_gained", kind]
@@ -1273,8 +1280,9 @@ fn reaches_codon(coding: &str, edited: &str, codon: usize) -> bool {
 /// Every deletion of one base, every deletion of three, and every insertion
 /// of one base between the start codon and the stop codon of TPM3's record,
 /// against the protein the edited sequence encodes by the codon table above:
-/// refused where a spelling of it reaches the start codon. The record is
-/// served as one exon, so no term of place applies.
+/// refused where a spelling of it reaches the start codon or the stop codon,
+/// or where it leaves every residue before the stop. The record is served as
+/// one exon, so no term of place applies.
 #[test]
 fn every_small_insertion_and_deletion_in_tpm3_has_its_proteins_terms() {
     const TPM3: &str = "NM_152263.2";
@@ -1305,6 +1313,8 @@ fn every_small_insertion_and_deletion_in_tpm3_has_its_proteins_terms() {
     let mut check = |description: String, edited: String| {
         let expected = if reaches_codon(coding, &edited, 0) {
             "AcrossStartCodon".to_string()
+        } else if reaches_codon(coding, &edited, cds_len - 3) {
+            "AcrossStopCodon".to_string()
         } else {
             indel_terms(coding, &edited).join(",")
         };
