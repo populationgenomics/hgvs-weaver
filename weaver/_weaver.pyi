@@ -447,6 +447,35 @@ class VariantMapper:
             UnsupportedOperationError: If a range whose ends lie in two exons
                 changes bases where the record differs from the genome, or ends
                 on bases only one of them holds.
+                Also if the transcript is placed on no genome, or has no CDS: a
+                position on it is numbered in n., and g_to_n projects onto it.
+            ValidationError: If var_g is on an accession the provider classifies as a protein, or
+                transcript_ac names a protein.
+            HGVSError: If projection fails due to data or alignment issues.
+        """
+    def g_to_n(self, var_g: Variant, transcript_ac: str) -> Variant:
+        """
+        Projects a genomic description (g.) onto a specific transcript as a non-coding description (n.).
+
+        The positions are numbered from the transcript's first base, on a transcript
+        with a CDS or with none; the description is otherwise the one g_to_c writes,
+        and n_to_g projects it back.
+
+        A cis allele of g. members projects member by member, as g_to_c
+        projects one.
+
+        Args:
+            var_g: The genomic Variant to project.
+            transcript_ac: The accession of the target transcript.
+
+        Returns:
+            A new Variant object in 'n.' coordinates.
+
+        Raises:
+            ValueError: If var_g is not a genomic description or a cis allele of them.
+            UnsupportedOperationError: If a range whose ends lie in two exons
+                changes bases where the record differs from the genome, or ends
+                on bases only one of them holds.
                 Also if the transcript is placed on no genome.
             ValidationError: If var_g is on an accession the provider classifies as a protein, or
                 transcript_ac names a protein.
@@ -455,6 +484,9 @@ class VariantMapper:
     def g_to_c_all(self, var_g: Variant, searcher: Any) -> list[Variant]:
         """
         Projects a genomic description (g.) onto every overlapping transcript the searcher finds.
+
+        A transcript with no CDS has no description in c. and is left out;
+        g_to_n projects onto one.
 
         A cis allele of g. members gives a cis allele on each transcript
         every member projects to, as g_to_c does.

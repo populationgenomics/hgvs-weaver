@@ -211,6 +211,7 @@ Variation Representation Specification 2.0.1.
 | [Intronic positions are carried as given](#intronic-positions-are-carried-as-given)                                                                                                     |                               🟡 **differs**                               |          –           |                 –                  |          –          |
 | [An intronic offset counts from an exon border](#an-intronic-offset-counts-from-an-exon-border)                                                                                         |             🟡 agrees; **differs** on the transcript's flanks              |          –           |                 –                  |          –          |
 | [Mitochondrial and RNA descriptions share the DNA machinery](#mitochondrial-and-rna-descriptions-share-the-dna-machinery)                                                               |                        🟢 agrees; silent on `r.(?)`                        |          –           |             🟡 differs             |          –          |
+| [A transcript with no CDS has no `c.` description](#a-transcript-with-no-cds-has-no-c-description)                                                                                      |                                 🟢 agrees                                  |      🟢 agrees       |                 –                  |          –          |
 | [The whole transcript unchanged is a statement, not a change](#the-whole-transcript-unchanged-is-a-statement-not-a-change)                                                              |                  🟢 agrees; silent on what `c.=` implies                   |      🟡 differs      |                 –                  |          –          |
 | [A cis allele projects member by member](#a-cis-allele-projects-member-by-member)                                                                                                       |                    🟢 agrees; silent on the duplication                    |          –           |                 –                  |          –          |
 | [Shift 3', cyclically over repeats](#shift-3-cyclically-over-repeats)                                                                                                                   |  🟡 agrees; **differs** at exon/intron borders and for a projected repeat  |      🟢 agrees       |             🟢 agrees              |      🟢 agrees      |
@@ -1016,6 +1017,60 @@ is the same as itself and different from `r.?`, alone or among the members of a 
 `::r_follows_the_dna_is_its_one_member_cis_allele`, `::a_dict_for_r_follows_the_dna_names_its_statement`,
 `::a_dict_for_r_unknown_marked_predicted_is_refused`, `::a_dict_for_a_special_unknown_marked_predicted_is_refused`;
 `tests/test_statements.py::test_a_dict_names_r_follows_the_dna_as_its_own_statement_not_a_prediction`.
+
+</details>
+
+______________________________________________________________________
+
+### A transcript with no CDS has no `c.` description
+
+> **`g_to_c` projects onto a transcript with a CDS. One with no CDS is an `UnsupportedOperation` that names `g_to_n`,
+> which writes the projection in `n.`, numbered from the transcript's first base, on any placed transcript, with a CDS
+> or with none. `n_to_g` projects it back. `g_to_c_all` leaves a transcript with no CDS out.**
+
+A `c.` position is counted from the first base of a CDS, so a transcript with none has no base for it to be counted
+from. `g_to_c` used to answer on such a transcript with the positions counted from the transcript's first base under the
+letter `c`, `NR_X.1:c.11del` for the eleventh base. weaver refuses that description when it reads it, so what it wrote
+did not read back, and on a coding transcript the same text names another base.
+
+The two operations follow `r_to_c` and `r_to_n`
+([Mitochondrial and RNA descriptions share the DNA machinery](#mitochondrial-and-rna-descriptions-share-the-dna-machinery)):
+each writes one coordinate system, and the one that cannot write its own says which can. `g_to_n` does not refuse a
+transcript with a CDS, because `n.` numbers every transcript and `n_to_g` reads such a description. A cis allele of `g.`
+members projects through either operation, member by member.
+
+**Example** (`NM_X.1` is 20 bases, two exons of ten at `g.11_20` and `g.31_40`, with its CDS from its fourth base;
+`NR_X.1` is the same record with no CDS):
+
+| Input                                           |     | Output                   | Note                         |
+| :---------------------------------------------- | :-: | :----------------------- | :--------------------------- |
+| `g_to_c   NC_X.1:g.31del` onto `NM_X.1`         | `→` | `NM_X.1:c.8del`          |                              |
+| `g_to_c   NC_X.1:g.31del` onto `NR_X.1`         | `→` | `UnsupportedOperation`   | not `NR_X.1:c.11del`         |
+| `g_to_n   NC_X.1:g.31del` onto `NR_X.1`         | `→` | `NR_X.1:n.11del`         |                              |
+| `g_to_n   NC_X.1:g.31del` onto `NM_X.1`         | `→` | `NM_X.1:n.11del`         | the base `c.8`               |
+| `g_to_n   NC_X.1:g.21del` onto `NR_X.1`         | `→` | `NR_X.1:n.10+1del`       | the first base of the intron |
+| `g_to_n   NC_X.1:g.[31del;35C>T]` onto `NR_X.1` | `→` | `NR_X.1:n.[11del;15C>T]` |                              |
+| `g_to_c_all NC_X.1:g.31del`                     | `→` | `NM_X.1:c.8del`          | `NR_X.1` is left out         |
+
+- **Agrees:** biocommons (code read): its `g_to_c` raises on a transcript with no CDS ("cannot map to c. coordinate"),
+  and it has a `g_to_n`.
+- *Not checked:* VariantValidator and ClinVar.
+- **Spec (agrees):** [reference sequences](https://hgvs-nomenclature.org/stable/background/refseq/): `c.` is a "coding
+  DNA reference sequence (based on a protein coding transcript)".
+
+<details>
+<summary><strong>Tests asserting this choice (15)</strong></summary>
+
+`genomic_to_noncoding_test::g_to_c_refuses_a_transcript_with_no_cds`,
+`::g_to_c_refuses_a_cis_allele_on_a_transcript_with_no_cds`, `::g_to_c_all_lists_the_coding_transcripts_alone`,
+`::g_to_c_all_with_no_coding_transcript_in_the_region_names_g_to_n`,
+`::g_to_n_numbers_a_noncoding_transcript_from_its_first_base`,
+`::g_to_n_numbers_a_coding_transcript_from_its_first_base`, `::g_to_n_counts_an_intronic_position_from_the_exon_border`,
+`::g_to_n_states_the_bases_of_a_substitution`, `::n_to_g_projects_back_what_g_to_n_writes`,
+`::g_to_n_projects_a_cis_allele_member_by_member`;
+`tests/test_genomic_to_noncoding.py::test_g_to_c_refuses_a_transcript_with_no_cds_and_names_g_to_n`,
+`::test_g_to_n_writes_a_noncoding_description`, `::test_g_to_n_numbers_a_coding_transcript_from_its_first_base`,
+`::test_g_to_n_projects_a_cis_allele`, `::test_g_to_n_refuses_a_description_that_is_not_genomic`.
 
 </details>
 

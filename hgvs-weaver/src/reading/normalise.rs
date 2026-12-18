@@ -1497,34 +1497,12 @@ impl VariantMapper<'_> {
                 predicted: false,
             },
         };
-        let c = self.g_to_c(&g, &cis.ac)?;
-        let coding = transcript.cds_start_index.is_some() && transcript.cds_end_index.is_some();
-        let as_n = || -> Result<SV, HgvsError> {
-            let mut posedit = c.posedit.clone();
-            if coding {
-                let am = crate::transcript_mapper::TranscriptMapper::new(transcript.clone())?;
-                if let Some(pos) = posedit.pos.as_mut() {
-                    numbered_from_the_transcript_start(&am, &mut pos.start)?;
-                    if let Some(end) = pos.end.as_mut() {
-                        numbered_from_the_transcript_start(&am, end)?;
-                    }
-                }
-            }
-            Ok(SV::NonCoding(crate::structs::NVariant {
-                ac: c.ac.clone(),
-                gene: c.gene.clone(),
-                posedit,
-            }))
-        };
+        let coding = transcript.cds()?.is_some();
         Ok(match cis.coordinate_type() {
-            "c" => SV::Coding(c.clone()),
-            "n" => as_n()?,
-            _ if coding => SV::Rna(self.tx_to_r(&SV::Coding(c.clone()))?),
-            _ => SV::Rna(self.tx_to_r(&SV::NonCoding(crate::structs::NVariant {
-                ac: c.ac.clone(),
-                gene: c.gene.clone(),
-                posedit: c.posedit.clone(),
-            }))?),
+            "c" => SV::Coding(self.g_to_c(&g, &cis.ac)?),
+            "n" => SV::NonCoding(self.g_to_n(&g, &cis.ac)?),
+            _ if coding => SV::Rna(self.tx_to_r(&SV::Coding(self.g_to_c(&g, &cis.ac)?))?),
+            _ => SV::Rna(self.tx_to_r(&SV::NonCoding(self.g_to_n(&g, &cis.ac)?))?),
         })
     }
 
@@ -2010,16 +1988,4 @@ fn as_tandem_copy(
         }
     }
     Ok((edit, s, e))
-}
-
-/// `pos`, a `c.` position, numbered as `n.` is, from the transcript's
-/// first base.
-fn numbered_from_the_transcript_start(
-    am: &crate::transcript_mapper::TranscriptMapper,
-    pos: &mut crate::structs::BaseOffsetPosition,
-) -> Result<(), HgvsError> {
-    let n = am.c_to_n(pos.base.to_index(), pos.anchor)?;
-    pos.base = n.to_hgvs();
-    pos.anchor = crate::structs::Anchor::TranscriptStart;
-    Ok(())
 }
