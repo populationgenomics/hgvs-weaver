@@ -20,7 +20,7 @@ use crate::coords::SequenceVariant;
 use crate::data::{CdsStart, IdentifierType, Strand};
 use crate::edits::{NaEdit, ResolvedEdit};
 use crate::error::HgvsError;
-use crate::mapper::{has_intronic_offset, place_on_coding, Placement, ReadAs};
+use crate::mapper::{has_intronic_offset, ReadAs};
 use crate::protein::{CodingChange, Reading};
 use crate::reference::Reference;
 use crate::structs::{
@@ -144,11 +144,10 @@ refusals! {
     /// positions at which it could equally be written do not have the same
     /// terms.
     PositionsDiffer,
-    /// The change alters the 5'UTR and the coding sequence together and
-    /// leaves the first codon in place, so the protein consequence says
-    /// nothing of the coding bases it changes; or it reaches from before the
-    /// coding sequence into a first codon at which translation does not
-    /// start.
+    /// The change adds or removes bases and touches the first codon, or can
+    /// be written so that it touches or abuts it; or it alters bases on both
+    /// sides of the coding sequence's first base. Where translation then
+    /// starts is not predicted.
     AcrossStartCodon,
     /// The change alters the stop codon so that the stop is lost, and also
     /// changes a residue before it; or it changes the protein at the stop
@@ -195,8 +194,9 @@ impl fmt::Display for Refusal {
                  have the same terms"
             }
             Refusal::AcrossStartCodon => {
-                "changes the coding sequence together with the bases before it, where its \
-                 protein consequence is not known"
+                "adds or removes bases at the start codon, or changes the coding sequence \
+                 together with the bases before it, where its protein consequence is not \
+                 predicted"
             }
             Refusal::AcrossStopCodon => {
                 "reaches the stop codon and does more than lose it or add residues before it"
@@ -248,6 +248,16 @@ impl Extent {
         match self {
             Extent::Bases(..) => self.within(first, last),
             Extent::Junction(after) => after + 1 >= first && after <= last,
+        }
+    }
+
+    /// Whether the change touches the window `first..=last` or abuts it: a
+    /// run with a base in the window or beside it, a junction with a base of
+    /// the window on either side.
+    fn reaches(self, first: i64, last: i64) -> bool {
+        match self {
+            Extent::Bases(lo, hi) => lo <= last + 1 && hi >= first - 1,
+            Extent::Junction(_) => self.touches(first, last),
         }
     }
 
@@ -1273,7 +1283,8 @@ impl VariantMapper<'_> {
         let on_genome = change.read_at();
         // A genome base the transcript lacks has no index on the record.
         let index = |along: i64| line.index(exon, along).ok_or(Refusal::AlignmentGap);
-        let on_record = on_genome
+        let everywhere = change
+            .extents()
             .iter()
             .map(|extent| {
                 Ok(match extent {
@@ -1282,7 +1293,8 @@ impl VariantMapper<'_> {
                 })
             })
             .collect::<Result<Vec<_>, Refusal>>()?;
-        for extent in &on_record {
+        let on_record = &everywhere[everywhere.len() - on_genome.len()..];
+        for extent in on_record {
             let in_exon = match *extent {
                 Extent::Bases(lo, hi) => Extent::Bases(lo - exon_first, hi - exon_first),
                 Extent::Junction(after) => Extent::Junction(after - exon_first),
@@ -1305,8 +1317,8 @@ impl VariantMapper<'_> {
             x + 1 < layout.exons.len() && extents.iter().any(|e| e.within(last - 2, last))
         };
         let (starts, ends) = (
-            at_the_start(&on_record, exon_first),
-            at_the_end(&on_record, exon_last),
+            at_the_start(on_record, exon_first),
+            at_the_end(on_record, exon_last),
         );
         // A gap between the change and the exon's border puts it beside the
         // border on one sequence and not on the other.
@@ -1397,16 +1409,15 @@ impl VariantMapper<'_> {
             &record[edit.end..]
         );
         let (edited, reference) = (edited.as_bytes(), record.as_bytes());
-        let (through_the_stop, from_the_start) = (&reference[..=cds_end], &reference[cds_start..]);
-        // The change does not lie past the first codon, and the record still
-        // ends with its coding sequence and what follows: the change is
-        // before the coding sequence, however it is written. One that lies
-        // past the first codon leaves translation starting where it did, and
-        // is read by its codons.
-        if edit.start < cds_start + 3
-            && edited.len() >= from_the_start.len()
-            && edited[edited.len() - from_the_start.len()..].eq_ignore_ascii_case(from_the_start)
-        {
+        let through_the_stop = &reference[..=cds_end];
+        // A change of the transcript's length is read by its codons only
+        // where no way of writing it touches the start codon or abuts it.
+        let alters_length = !matches!(change, Change::Rewritten { .. });
+        let reaches_the_start_codon = alters_length
+            && everywhere
+                .iter()
+                .any(|e| e.reaches(cds_start as i64, cds_start as i64 + 2));
+        if to < cds_start && !reaches_the_start_codon {
             if transcript.cds_start != CdsStart::Initiator {
                 return Err(Refusal::OpenCds.into());
             }
@@ -1426,40 +1437,24 @@ impl VariantMapper<'_> {
             return Err(Refusal::OpenCds.into());
         }
         end_is_known()?;
-        let initiates = transcript.cds_start == CdsStart::Initiator;
-        if edit.start < cds_start && initiates {
-            terms.insert(FivePrimeUtrVariant);
+        if from < cds_start || reaches_the_start_codon {
+            return Err(Refusal::AcrossStartCodon.into());
         }
         if edit.end > cds_end + 1 {
             terms.insert(ThreePrimeUtrVariant);
         }
-        let placed = match place_on_coding(record, edit, cds_start, initiates) {
-            Placement::Cds(placed) => placed,
-            Placement::AcrossStart if initiates => {
-                terms.insert(StartLost);
-                return Ok(terms);
-            }
-            Placement::AcrossStart | Placement::FivePrimeUtr => {
-                return Err(Refusal::AcrossStartCodon.into())
-            }
-        };
-        let in_cds = |index: usize| {
-            index.checked_sub(cds_start).ok_or_else(|| {
-                HgvsError::ValidationError(format!("Position {index} before the CDS start"))
-            })
-        };
         let reading = Reading::new(CodingChange {
             coding: record[cds_start..].to_string(),
             cds_len: cds_end + 1 - cds_start,
             end_open: false,
             edit: ResolvedEdit {
-                start: in_cds(placed.start)?,
-                end: in_cds(placed.end)?,
-                ref_: placed.ref_,
-                alt: placed.alt,
+                start: edit.start - cds_start,
+                end: edit.end - cds_start,
+                ref_: edit.ref_,
+                alt: edit.alt,
             },
             protein_ac: String::new(),
-            initiates,
+            initiates: transcript.cds_start == CdsStart::Initiator,
         })?;
         if reading.reads_through_another_stop() {
             return Err(Refusal::ReadThroughStop.into());

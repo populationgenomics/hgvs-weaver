@@ -343,20 +343,16 @@ has_the_terms! {
 
     a_deletion_of_one_base_is_a_frameshift:
         "NM_F.1:c.14del" => ["frameshift_variant"];
-    a_deletion_in_a_run_of_one_base_is_read_at_its_last_base:
-        "NM_F.1:c.4del" => ["frameshift_variant", "splice_region_variant"];
-    the_same_deletion_written_at_the_runs_last_base:
-        "NM_F.1:c.6del" => ["frameshift_variant", "splice_region_variant"];
+    a_deletion_in_a_repeat_is_read_at_its_last_position:
+        "NM_F.1:c.16_17del" => ["frameshift_variant", "splice_region_variant"];
+    the_same_deletion_written_at_the_repeats_last_position:
+        "NM_F.1:c.18_19del" => ["frameshift_variant", "splice_region_variant"];
     the_same_deletion_written_as_a_delins:
-        "NM_F.1:c.4_5delinsA" => ["frameshift_variant", "splice_region_variant"];
+        "NM_F.1:c.16_18delinsC" => ["frameshift_variant", "splice_region_variant"];
     a_frameshift_that_leaves_the_protein_as_it_was_is_still_a_frameshift:
         "NM_SF.1:c.9_12del" => ["frameshift_variant"];
     a_frameshift_that_changes_the_last_residue_and_keeps_the_stop_codons_bases:
         "NM_F.1:c.23del" => ["frameshift_variant", "splice_region_variant"];
-    a_duplication_from_the_5_utr_into_the_coding_sequence_past_the_start_codon:
-        "NM_F.1:c.-2_5dup" => ["frameshift_variant", "splice_region_variant"];
-    a_duplication_of_the_start_codon_adds_a_residue_after_it:
-        "NM_K.1:c.1_3dup" => ["inframe_insertion"];
     a_frameshift_whose_first_changed_residue_is_a_stop_is_also_stop_gained:
         "NM_F.1:c.13_14insA" => ["stop_gained", "frameshift_variant"];
     a_deletion_of_a_codon_is_an_inframe_deletion:
@@ -376,30 +372,10 @@ has_the_terms! {
     a_delins_that_adds_a_codon_is_protein_altering:
         "NM_F.1:c.13_15delinsGGGAAA" => ["protein_altering_variant"];
 
-    a_deletion_inside_the_start_codon_is_start_lost:
-        "NM_F.1:c.2del" => ["start_lost"];
-    a_deletion_from_the_5_utr_into_the_start_codon_is_start_lost_in_the_5_utr:
-        "NM_F.1:c.-2_2del" => ["start_lost", "5_prime_UTR_variant"];
-    an_insertion_before_the_start_codon_is_in_the_5_utr:
-        "NM_F.1:c.-1_1insGCC" => ["5_prime_UTR_variant"];
-    an_insertion_before_the_start_codon_that_starts_with_its_first_base:
-        "NM_F.1:c.-1_1insATA" => ["5_prime_UTR_variant"];
-    an_insertion_of_the_start_codons_first_base_before_it:
-        "NM_F.1:c.-1_1insA" => ["5_prime_UTR_variant"];
-    the_same_insertion_written_as_a_duplication_of_that_base:
-        "NM_F.1:c.1dup" => ["5_prime_UTR_variant"];
-    the_same_insertion_written_inside_the_start_codon:
-        "NM_F.1:c.1_2insA" => ["5_prime_UTR_variant"];
-    on_the_minus_strand_the_same_insertion_is_in_the_5_utr:
-        "NM_R.1:c.1dup" => ["5_prime_UTR_variant"];
-    a_deletion_of_the_base_before_a_start_codon_that_begins_with_the_same_base:
-        "NM_K.1:c.-1del" => ["5_prime_UTR_variant"];
-    a_duplication_of_the_base_before_a_start_codon_that_begins_with_the_same_base:
-        "NM_K.1:c.-1dup" => ["5_prime_UTR_variant"];
-    a_deletion_before_the_start_codon_is_in_the_5_utr:
-        "NM_F.1:c.-3_-1del" => ["5_prime_UTR_variant"];
-    the_same_deletion_written_into_the_start_codon_is_in_the_5_utr:
-        "NM_F.1:c.-2_1del" => ["5_prime_UTR_variant"];
+    a_deletion_in_the_5_utr_that_no_spelling_brings_to_the_start_codon:
+        "NM_F.1:c.-4_-3del" => ["5_prime_UTR_variant"];
+    an_insertion_in_the_5_utr_that_no_spelling_brings_to_the_start_codon:
+        "NM_F.1:c.-3_-2insG" => ["5_prime_UTR_variant"];
     a_deletion_inside_the_stop_codon_that_loses_it_is_stop_lost:
         "NM_F.1:c.26del" => ["stop_lost"];
     a_deletion_into_the_stop_codon_that_leaves_the_last_residue_is_stop_lost:
@@ -609,8 +585,38 @@ is_refused! {
         "NM_F.1:c.-6-5001_-6-5000insA" => PositionsDiffer;
     a_delins_from_the_5_utr_that_leaves_the_start_codon_and_changes_a_coding_base:
         "NM_F.1:c.-3_7delinsTCCATGAAAT" => AcrossStartCodon;
+    a_delins_of_as_many_bases_that_changes_the_5_utr_and_the_start_codon:
+        "NM_F.1:c.-1_1delinsTG" => AcrossStartCodon;
+    a_deletion_inside_the_start_codon:
+        "NM_F.1:c.2del" => AcrossStartCodon;
+    a_deletion_from_the_5_utr_into_the_start_codon:
+        "NM_F.1:c.-2_2del" => AcrossStartCodon;
+    a_deletion_that_ends_at_the_base_before_the_start_codon:
+        "NM_F.1:c.-3_-1del" => AcrossStartCodon;
+    a_deletion_that_starts_at_the_base_after_the_start_codon:
+        "NM_F.1:c.4del" => AcrossStartCodon;
+    the_same_deletion_written_further_along_its_run:
+        "NM_F.1:c.6del" => AcrossStartCodon;
+    an_insertion_between_the_5_utr_and_the_start_codon:
+        "NM_F.1:c.-1_1insGCC" => AcrossStartCodon;
+    an_insertion_of_the_start_codons_first_base_before_it:
+        "NM_F.1:c.-1_1insA" => AcrossStartCodon;
+    the_same_insertion_written_as_a_duplication_of_that_base:
+        "NM_F.1:c.1dup" => AcrossStartCodon;
+    on_the_minus_strand_the_same_duplication:
+        "NM_R.1:c.1dup" => AcrossStartCodon;
+    a_duplication_of_the_bases_before_the_start_codon:
+        "NM_F.1:c.-3_-1dup" => AcrossStartCodon;
+    a_duplication_of_the_start_codon:
+        "NM_K.1:c.1_3dup" => AcrossStartCodon;
+    a_duplication_from_the_5_utr_past_the_start_codon:
+        "NM_F.1:c.-2_5dup" => AcrossStartCodon;
+    a_deletion_of_the_base_before_a_start_codon_that_begins_with_the_same_base:
+        "NM_K.1:c.-1del" => AcrossStartCodon;
     a_deletion_from_the_5_utr_into_a_first_codon_that_does_not_initiate:
         "NM_INT.1:c.-2_2del" => AcrossStartCodon;
+    an_insertion_before_a_first_codon_that_does_not_initiate:
+        "NM_INT.1:c.-1_1insGCC" => AcrossStartCodon;
     a_frameshift_that_changes_the_last_residue_and_removes_a_base_of_the_stop_codon:
         "NM_F.1:c.23_26del" => AcrossStopCodon;
     a_frameshift_from_the_last_codon_through_the_stop_codon_into_the_3_utr:
@@ -638,7 +644,7 @@ is_refused! {
     an_intronic_position_numbered_from_the_open_start_of_a_cds:
         "NM_OPEN5.1:c.7+1G>A" => OpenCds;
     a_change_before_a_first_codon_that_does_not_initiate:
-        "NM_INT.1:c.-1_1insGCC" => OpenCds;
+        "NM_INT.1:c.-3_-2insG" => OpenCds;
     a_coding_change_on_a_cds_declared_to_end_at_a_codon_that_is_not_a_stop:
         "NM_NS.1:c.10G>A" => NoStopCodon;
     a_change_after_a_cds_declared_to_end_at_a_codon_that_is_not_a_stop:
@@ -1249,10 +1255,26 @@ fn indel_terms(coding: &str, edited: &str) -> Vec<&'static str> {
     }
 }
 
+/// Whether `edited` is `coding` after a deletion or an insertion that could be
+/// written so that it touches the codon at `codon` or abuts it: every place
+/// such a spelling could lie at is tried.
+fn reaches_codon(coding: &str, edited: &str, codon: usize) -> bool {
+    let (was, is) = (coding.as_bytes(), edited.as_bytes());
+    if is.len() < was.len() {
+        let removed = was.len() - is.len();
+        (codon.saturating_sub(removed)..=codon + 3)
+            .any(|at| was[..at] == is[..at] && was[at + removed..] == is[at..])
+    } else {
+        let added = is.len() - was.len();
+        (codon..=codon + 3).any(|at| was[..at] == is[..at] && was[at..] == is[at + added..])
+    }
+}
+
 /// Every deletion of one base, every deletion of three, and every insertion
 /// of one base between the start codon and the stop codon of TPM3's record,
-/// against the protein the edited sequence encodes by the codon table above.
-/// The record is served as one exon, so no term of place applies.
+/// against the protein the edited sequence encodes by the codon table above:
+/// refused where a spelling of it reaches the start codon. The record is
+/// served as one exon, so no term of place applies.
 #[test]
 fn every_small_insertion_and_deletion_in_tpm3_has_its_proteins_terms() {
     const TPM3: &str = "NM_152263.2";
@@ -1281,7 +1303,11 @@ fn every_small_insertion_and_deletion_in_tpm3_has_its_proteins_terms() {
     let mut failures = Vec::new();
     let mut checked = 0;
     let mut check = |description: String, edited: String| {
-        let expected = indel_terms(coding, &edited).join(",");
+        let expected = if reaches_codon(coding, &edited, 0) {
+            "AcrossStartCodon".to_string()
+        } else {
+            indel_terms(coding, &edited).join(",")
+        };
         let actual = answer(&mapper, &description);
         checked += 1;
         if actual != expected {
