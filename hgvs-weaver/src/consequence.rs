@@ -150,15 +150,15 @@ refusals! {
     /// terms.
     PositionsDiffer,
     /// The change adds or removes bases and touches the first codon, or can
-    /// be written so that it touches or abuts it; or it alters bases on both
-    /// sides of the coding sequence's first base. Where translation then
-    /// starts is not predicted.
+    /// be written so that it touches or abuts it; or it writes more than one
+    /// base as another, one of them in the first codon; or it alters bases on
+    /// both sides of the coding sequence's first base. Where translation
+    /// then starts is not predicted.
     AcrossStartCodon,
     /// The change adds or removes bases and touches the stop codon, or can
     /// be written so that it touches or abuts it, or it lies in the coding
     /// sequence and leaves every residue before the stop as it was; or it
-    /// writes as many bases as it replaces, loses the stop and also changes a
-    /// residue before it.
+    /// writes more than one base as another, one of them in the stop codon.
     AcrossStopCodon,
     /// The change lies in an exon whose alignment to the genome has a gap,
     /// or can be written into one: the exon holds bases that only one of the
@@ -204,13 +204,13 @@ impl fmt::Display for Refusal {
                  have the same terms"
             }
             Refusal::AcrossStartCodon => {
-                "adds or removes bases at the start codon, or changes the coding sequence \
-                 together with the bases before it, where its protein consequence is not \
-                 predicted"
+                "adds or removes bases at the start codon, writes more than one base as \
+                 another there, or changes the coding sequence together with the bases before \
+                 it, where its protein consequence is not predicted"
             }
             Refusal::AcrossStopCodon => {
                 "adds or removes bases at the stop codon or without changing a residue before \
-                 it, or loses the stop and changes a residue before it too"
+                 it, or writes more than one base as another at the stop codon"
             }
             Refusal::AlignmentGap => {
                 "lies in an exon whose alignment to the genome has a gap, or can be written \
@@ -649,11 +649,11 @@ fn differing(
 }
 
 /// The terms for what a coding change does to the protein, from the core's
-/// reading of it. A change of as many bases as it replaces is read wherever
-/// it lies; `differs_in_stop_codon` says whether a base of the stop codon is
-/// among those that differ. A change of the transcript's length lies clear
-/// of the start codon and of the stop codon, and is refused where it leaves
-/// every residue before the stop as it was.
+/// reading of it. A change of as many bases as it replaces is one base in
+/// the start codon or the stop codon, or lies clear of both;
+/// `differs_in_stop_codon` says whether that base is the stop codon's. A
+/// change of the transcript's length lies clear of both codons, and is
+/// refused where it leaves every residue before the stop as it was.
 fn protein_terms(
     reading: &Reading,
     differs_in_stop_codon: bool,
@@ -669,12 +669,10 @@ fn protein_terms(
             SynonymousVariant
         } else if reading.makes_stop() {
             StopGained
-        } else if !reading.loses_stop() {
-            MissenseVariant
-        } else if reading.changes_before_stop() {
-            return Err(Refusal::AcrossStopCodon);
-        } else {
+        } else if reading.loses_stop() {
             StopLost
+        } else {
+            MissenseVariant
         }]);
     }
     if reading.unchanged() || !reading.changes_before_stop() {
@@ -1186,15 +1184,19 @@ impl VariantMapper<'_> {
                 alt: String::from_utf8_lossy(added).into_owned(),
             },
         };
-        // A change of the transcript's length is read by its codons only
-        // where no way of writing it touches the start codon or the stop
-        // codon, or abuts one.
+        // At the start codon and the stop codon a change is read by its
+        // codons only when it is one base written as another. A change of
+        // the transcript's length is not read where a way of writing it
+        // touches the codon or abuts it, nor a change of more bases where one
+        // of them is the codon's.
         let alters_length = !matches!(change, Change::Rewritten { .. });
         let reaches_codon = |last: usize| {
-            alters_length
-                && everywhere
-                    .iter()
-                    .any(|e| e.reaches(last as i64 - 2, last as i64))
+            let (first, last) = (last as i64 - 2, last as i64);
+            if alters_length {
+                everywhere.iter().any(|e| e.reaches(first, last))
+            } else {
+                from != to && on_record.iter().any(|e| e.within(first, last))
+            }
         };
         let (reaches_the_start_codon, reaches_the_stop_codon) =
             (reaches_codon(cds_start + 2), reaches_codon(cds_end));

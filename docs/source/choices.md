@@ -3397,8 +3397,9 @@ translation then starts and ends: `c_to_p` writes several of them as `p.(Met1?)`
 further inside the coding sequence that leaves every residue before the stop as it was is refused with the stop codon's
 reason too, since its `p.` description is an unchanged protein or an extension, and neither is a frameshift or an
 in-frame change. A substitution is read at either codon, as `start_lost`, `stop_lost` or `stop_retained_variant`. A
-change that alters bases on both sides of the coding sequence's first base is refused, and so is a change of as many
-bases as it replaces that loses the stop and changes a residue before it.
+change of more than one base that keeps the transcript's length is refused when one of its bases is in either codon: it
+can change the residue beside the codon too, and one term does not say both. A change that alters bases on both sides of
+the coding sequence's first base is refused as well.
 
 An exon whose alignment to the genome has a gap holds bases that only one of the transcript record and the genome has,
 so a base of it is not at one distance from the exon's borders on both. Every change in such an exon is refused, and so
@@ -3442,6 +3443,7 @@ not start; `NM_MT.1` is placed on `NC_012920.1`):
 | `NM_F.1:c.-1_1delinsTG`         | `→` | refused, `AcrossStartCodon`                 | changes c.-1 and c.1                                            |
 | `NM_F.1:c.-3_7delinsTCCATGAAAT` | `→` | refused, `AcrossStartCodon`                 | changes c.-3 and c.7 and writes the `ATG` back                  |
 | `NM_F.1:c.-4_-3del`             | `→` | `5_prime_UTR_variant`                       | no spelling reaches the start codon                             |
+| `NM_F.1:c.3_4delinsCC`          | `→` | refused, `AcrossStartCodon`                 | changes the start codon and the codon after it                  |
 | `NM_F.1:c.1A>G`                 | `→` | `start_lost`                                | a substitution is read                                          |
 | `NM_F.1:c.26del`                | `→` | refused, `AcrossStopCodon`                  | in the stop codon                                               |
 | `NM_F.1:c.24_25insTGG`          | `→` | refused, `AcrossStopCodon`                  | between the last codon and the stop codon                       |
@@ -3449,6 +3451,7 @@ not start; `NM_MT.1` is placed on `NC_012920.1`):
 | `NM_F.1:c.23_24insATAA`         | `→` | refused, `AcrossStopCodon`                  | `CAG TAA` becomes `CAA TAA G`: `p.(Gln8=)`                      |
 | `NM_F.1:c.27_*1insA`            | `→` | refused, `AcrossStopCodon`                  | between the stop codon and the 3'UTR                            |
 | `NM_F.1:c.23_25delinsTTC`       | `→` | refused, `AcrossStopCodon`                  | changes the last residue and makes the stop `CAA`               |
+| `NM_F.1:c.24_26delinsCTG`       | `→` | refused, `AcrossStopCodon`                  | changes the last residue and makes the stop `TGA`               |
 | `NM_F.1:c.*2_*3del`             | `→` | `3_prime_UTR_variant`                       | no spelling reaches the stop codon                              |
 | `NM_F.1:c.26A>G`                | `→` | `stop_retained_variant`                     | a substitution is read                                          |
 | `NM_GI.1:c.15C>G`               | `→` | refused, `AlignmentGap`                     | a base the genome lacks                                         |
@@ -3478,7 +3481,7 @@ not start; `NM_MT.1` is placed on `NC_012920.1`):
   has several positions.
 
 <details>
-<summary><strong>Tests asserting this choice (110)</strong></summary>
+<summary><strong>Tests asserting this choice (117)</strong></summary>
 
 `consequence_terms_test::a_deletion_from_an_exon_into_its_intron`, `::a_deletion_from_an_intron_into_its_exon`,
 `::an_insertion_between_an_exons_last_base_and_the_intron`,
@@ -3501,7 +3504,9 @@ not start; `NM_MT.1` is placed on `NC_012920.1`):
 `::an_insertion_in_an_intron_that_could_be_written_in_two_windows`,
 `::an_insertion_that_could_be_written_5000_or_5001_bases_before_the_transcript`,
 `::a_delins_from_the_5_utr_that_leaves_the_start_codon_and_changes_a_coding_base`,
-`::a_delins_of_as_many_bases_that_changes_the_5_utr_and_the_start_codon`, `::a_deletion_inside_the_start_codon`,
+`::a_delins_of_as_many_bases_that_changes_the_5_utr_and_the_start_codon`,
+`::a_delins_of_two_bases_of_the_start_codon_by_two_others`,
+`::a_delins_of_as_many_bases_that_changes_the_start_codon_and_the_next_codon`, `::a_deletion_inside_the_start_codon`,
 `::a_deletion_from_the_5_utr_into_the_start_codon`, `::a_deletion_that_ends_at_the_base_before_the_start_codon`,
 `::a_deletion_that_starts_at_the_base_after_the_start_codon`, `::the_same_deletion_written_further_along_its_run`,
 `::an_insertion_between_the_5_utr_and_the_start_codon`, `::an_insertion_of_the_start_codons_first_base_before_it`,
@@ -3524,12 +3529,15 @@ not start; `NM_MT.1` is placed on `NC_012920.1`):
 `::a_frameshift_that_changes_the_last_residue_and_removes_a_base_of_the_stop_codon`,
 `::a_frameshift_from_the_last_codon_through_the_stop_codon_into_the_3_utr`,
 `::a_deletion_in_frame_that_changes_the_last_residue_and_loses_the_stop`,
-`::a_delins_of_as_many_bases_that_changes_the_last_residue_and_loses_the_stop`, `::a_base_the_genome_lacks`,
+`::a_delins_of_as_many_bases_that_changes_the_last_residue_and_loses_the_stop`,
+`::a_delins_of_as_many_bases_that_changes_the_last_residue_and_makes_the_stop_another_stop`,
+`::a_delins_of_two_bases_of_the_stop_codon_by_two_others`, `::a_base_the_genome_lacks`,
 `::a_base_of_an_exon_that_carries_bases_the_genome_lacks`, `::a_base_of_an_exon_that_lacks_bases_of_the_genome`,
 `::a_base_of_an_exon_that_starts_with_bases_the_genome_lacks`,
 `::a_deletion_in_an_intron_that_could_be_written_into_an_exon_aligned_with_a_gap`,
 `::a_deletion_either_side_of_bases_the_transcript_lacks`, `::an_insertion_written_over_bases_the_genome_lacks`,
 `::a_base_beside_an_exon_border_on_the_genome_and_not_on_the_record`,
+`::a_base_of_an_exon_aligned_with_skipped_genome_bases`, `::a_base_of_an_exon_aligned_with_clipped_record_bases`,
 `::a_coding_change_on_a_transcript_of_the_mitochondrial_genome`,
 `::an_intron_change_on_a_transcript_of_the_mitochondrial_genome`,
 `::a_coding_change_where_the_reference_reads_through_a_stop_that_is_not_tga`,
@@ -3556,6 +3564,7 @@ not start; `NM_MT.1` is placed on `NC_012920.1`):
 `::a_position_too_large_to_count_from_the_start_codon`,
 `::every_small_insertion_and_deletion_in_tpm3_has_its_proteins_terms`,
 `::the_terms_of_a_change_agree_in_kind_with_its_protein_consequence`,
+`::a_transcript_on_the_mitochondrial_genome_is_refused_under_each_of_its_names`,
 `::every_coding_substitution_of_shank3_has_its_codons_term` (the exon aligned with a gap);
 `tests/test_consequence_terms.py::test_a_refused_change_carries_its_description_and_the_refusal`.
 

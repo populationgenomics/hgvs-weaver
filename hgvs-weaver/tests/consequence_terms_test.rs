@@ -362,6 +362,8 @@ has_the_terms! {
         "NM_F.1:c.25T>C" => ["stop_lost"];
     a_substitution_that_makes_the_stop_another_stop_is_stop_retained:
         "NM_F.1:c.26A>G" => ["stop_retained_variant"];
+    a_delins_that_writes_one_base_of_the_stop_codon_as_another_is_that_substitution:
+        "NM_F.1:c.26_27delinsGA" => ["stop_retained_variant"];
     a_delins_of_as_many_bases_that_changes_a_residue_is_missense:
         "NM_F.1:c.13_14delinsGG" => ["missense_variant"];
     a_delins_that_writes_one_changed_base_among_kept_ones_is_read_at_that_base:
@@ -623,6 +625,10 @@ is_refused! {
         "NM_F.1:c.-3_7delinsTCCATGAAAT" => AcrossStartCodon;
     a_delins_of_as_many_bases_that_changes_the_5_utr_and_the_start_codon:
         "NM_F.1:c.-1_1delinsTG" => AcrossStartCodon;
+    a_delins_of_two_bases_of_the_start_codon_by_two_others:
+        "NM_F.1:c.1_2delinsCC" => AcrossStartCodon;
+    a_delins_of_as_many_bases_that_changes_the_start_codon_and_the_next_codon:
+        "NM_F.1:c.3_4delinsCC" => AcrossStartCodon;
     a_deletion_inside_the_start_codon:
         "NM_F.1:c.2del" => AcrossStartCodon;
     a_deletion_from_the_5_utr_into_the_start_codon:
@@ -689,6 +695,10 @@ is_refused! {
         "NM_F.1:c.22_27del" => AcrossStopCodon;
     a_delins_of_as_many_bases_that_changes_the_last_residue_and_loses_the_stop:
         "NM_F.1:c.23_25delinsTTC" => AcrossStopCodon;
+    a_delins_of_as_many_bases_that_changes_the_last_residue_and_makes_the_stop_another_stop:
+        "NM_F.1:c.24_26delinsCTG" => AcrossStopCodon;
+    a_delins_of_two_bases_of_the_stop_codon_by_two_others:
+        "NM_F.1:c.26_27delinsGG" => AcrossStopCodon;
     a_base_the_genome_lacks:
         "NM_GI.1:c.15C>G" => AlignmentGap;
     a_base_of_an_exon_that_carries_bases_the_genome_lacks:
@@ -1665,5 +1675,5 @@ fn the_terms_of_a_change_agree_in_kind_with_its_protein_consequence() {
             "no change with {term}: {seen:?}"
         );
     }
-    assert!(seen.values().sum::<usize>() > 20_000, "{seen:?}");
+    assert!(seen.values().sum::<usize>() > 15_000, "{seen:?}");
 }

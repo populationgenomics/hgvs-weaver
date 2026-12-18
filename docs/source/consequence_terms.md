@@ -97,12 +97,14 @@ is the same everywhere.
   a base ends up in the transcript depends on how the transcript is then spliced.
 
 What the change does to the protein is read from the edited transcript's codons, by the same code that predicts the `p.`
-description. A substitution, or a delins of as many bases as it replaces, is read wherever it lies: in the start codon
-it is `start_lost`, and in the stop codon `stop_lost` or `stop_retained_variant`. A change of the transcript's length is
-read by its codons only where no spelling of it touches the start codon or the stop codon, or abuts one. At the two
-codons the reading would have to settle where translation then starts and ends, and `c_to_p` answers such changes with
-`p.(Met1?)`, an extension or an unchanged protein. They are refused ([Refusals](#refusals)). In a UTR, clear of the
-codons, a length change has the UTR's term.
+description. One base written as another is read wherever it lies: in the start codon it is `start_lost`, and in the
+stop codon `stop_lost` or `stop_retained_variant`. A change of more than one base that keeps the transcript's length, as
+a delins can be, is read by its codons where none of its bases is in the start codon or the stop codon. One that changes
+a base of the stop codon can change the residue before it too, and one term does not say both. A change of the
+transcript's length is read by its codons only where no spelling of it touches the start codon or the stop codon, or
+abuts one. At the two codons the reading would have to settle where translation then starts and ends, and `c_to_p`
+answers such changes with `p.(Met1?)`, an extension or an unchanged protein. Both kinds are refused
+([Refusals](#refusals)). In a UTR, clear of the codons, a length change has the UTR's term.
 
 With that, the terms about the protein agree in kind with the `p.` description wherever both are stated: a frameshift
 term beside a frameshift, `stop_gained` where the description ends in a stop, `synonymous_variant` beside `=`, an
@@ -136,12 +138,12 @@ For a change in the coding sequence, the term follows from what the reading find
 
 | The reading finds                                                             | Term                       |
 | :---------------------------------------------------------------------------- | :------------------------- |
-| the start codon changed, by bases written as others                           | `start_lost`               |
+| the start codon changed, by one base written as another                       | `start_lost`               |
 | the protein unchanged, by bases written as others                             | `synonymous_variant`       |
-| the protein unchanged, by bases of the stop codon written as others           | `stop_retained_variant`    |
+| the protein unchanged, by a base of the stop codon written as another         | `stop_retained_variant`    |
 | as many bases written as replaced, one residue or more changed                | `missense_variant`         |
 | a stop made before the reference's                                            | `stop_gained`              |
-| the reference's stop no longer read, nothing before it changed                | `stop_lost`                |
+| the reference's stop no longer read, by a base of it written as another       | `stop_lost`                |
 | bases added or removed, not a multiple of three                               | `frameshift_variant`       |
 | bases added, a multiple of three                                              | `inframe_insertion`        |
 | bases removed, a multiple of three                                            | `inframe_deletion`         |
@@ -170,13 +172,14 @@ terms depend on something it does not know, or would take rules too intricate to
   have the same terms: one T of a run that covers the eighteenth and the seventeenth base before an intron's end is
   outside the polypyrimidine tract at one position and inside it at the other.
 - **Across the start codon.** A change of the transcript's length that touches the start codon, or that some spelling
-  brings to touch or abut it: `c.-1dup` before a start codon that follows an A is also `c.1dup`. A change that alters
-  bases on both sides of the coding sequence's first base is refused with it. Where translation then starts is not
-  predicted.
+  brings to touch or abut it: `c.-1dup` before a start codon that follows an A is also `c.1dup`. A change of more than
+  one base that keeps the transcript's length and has a base in the start codon is refused with it, and so is a change
+  that alters bases on both sides of the coding sequence's first base. Where translation then starts is not predicted.
 - **Across the stop codon.** A change of the transcript's length that touches the stop codon, or that some spelling
   brings to touch or abut it. A length change further inside the coding sequence that leaves every residue before the
-  stop as it was is refused with it: its `p.` description is an unchanged protein or an extension. So is a change of as
-  many bases as it replaces that loses the stop and also changes a residue before it.
+  stop as it was is refused with it: its `p.` description is an unchanged protein or an extension. So is a change of
+  more than one base that keeps the transcript's length and has a base in the stop codon:
+  `NM_000518.5:c.441_443delinsGTG` changes the last residue and writes the stop codon `TAA` as `TGA`.
 - **An alignment gap.** An exon aligned to the genome with a gap holds bases that only one of the transcript record and
   the genome has, so a base of it is not at one distance from the exon's borders on both. Every change in such an exon
   is refused, and so is a change in an intron that could be written into it. An exon that differs from the genome in a
