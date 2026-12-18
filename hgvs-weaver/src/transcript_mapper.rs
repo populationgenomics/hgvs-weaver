@@ -596,7 +596,7 @@ impl TranscriptMapper {
         offset: IntronicOffset,
     ) -> Result<GenomicPos, HgvsError> {
         self.offset_to_g(n_pos, offset, &|| {
-            format!("n.{}{:+}", n_pos.0 + 1, offset.0)
+            format!("n.{}{:+}", i64::from(n_pos.0) + 1, offset.0)
         })
     }
 

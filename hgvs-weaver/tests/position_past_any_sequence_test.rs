@@ -11,6 +11,7 @@ use hgvs_weaver::coords::{GenomicPos, TranscriptPos};
 use hgvs_weaver::data::Strand;
 use hgvs_weaver::error::HgvsError;
 use hgvs_weaver::mapper::VariantMapper;
+use hgvs_weaver::structs::IntronicOffset;
 use hgvs_weaver::transcript_mapper::TranscriptMapper;
 use hgvs_weaver::{parse_hgvs_variant, CVariant, GVariant, SequenceVariant};
 use support::{exon, transcript, Provider};
@@ -223,4 +224,23 @@ fn n_to_c_refuses_a_transcript_index_before_any_position_the_cds_numbers() {
         mapper.n_to_c(TranscriptPos(i32::MIN)),
         "before any position its CDS numbers",
     );
+}
+
+#[test]
+fn n_to_g_refuses_an_offset_from_the_last_index_32_bits_hold_as_past_the_transcript() {
+    let provider = provider();
+    let model = hgvs_weaver::DataProvider::get_transcript(&provider, "NM_P.1", None).unwrap();
+    let mapper = TranscriptMapper::new(model).unwrap();
+    match mapper.n_to_g(TranscriptPos(i32::MAX), IntronicOffset(1)) {
+        Err(HgvsError::PositionOutsideSequence {
+            accession,
+            start,
+            end,
+            length,
+        }) => assert_eq!(
+            (accession.as_str(), start, end, length),
+            ("NM_P.1", 2_147_483_647, 2_147_483_648, 30)
+        ),
+        other => panic!("expected the index refused as past the transcript, got {other:?}"),
+    }
 }
