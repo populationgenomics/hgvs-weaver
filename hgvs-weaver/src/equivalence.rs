@@ -250,7 +250,8 @@ impl<'a> VariantEquivalence<'a> {
                     e @ (HgvsError::ReferenceMismatch { .. }
                     | HgvsError::PositionOutsideSequence { .. }
                     | HgvsError::NotAnExonBorder { .. }
-                    | HgvsError::OffsetPastIntron { .. }),
+                    | HgvsError::OffsetPastIntron { .. }
+                    | HgvsError::PositionPastAnySequence { .. }),
                 ) => {
                     contradiction.get_or_insert(e);
                 }

@@ -36,6 +36,7 @@ WITH_ATTRIBUTES: dict[str, tuple[tuple[object, ...], set[str]]] = {
     "NotAnExonBorderError": (("m", "NM_X.1", "c.4+1"), {"accession", "position"}),
     "OffsetPastIntronError": (("m", "NM_X.1", "c.5+6", 5), {"accession", "position", "intron_length"}),
     "PositionOutsideSequenceError": (("m", "NM_X.1"), {"accession"}),
+    "PositionPastAnySequenceError": (("m", "NM_X.1", "c.*2147483647"), {"accession", "position"}),
     "PositionPastEndError": (("m", "NM_X.1", 16, 17, 12), {"accession", "start", "end", "length"}),
     "ReferenceMismatchError": (
         ("m", "NM_X.1", "C", "T", 9, 10),

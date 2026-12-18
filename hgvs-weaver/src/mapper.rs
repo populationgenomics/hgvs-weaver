@@ -1128,10 +1128,10 @@ pub(crate) fn check_reference_kind(
     })
 }
 
-/// `result`, with a [`HgvsError::NotAnExonBorder`] or
-/// [`HgvsError::OffsetPastIntron`] on `r`'s transcript naming the position in
-/// `r.`, as `r` writes it, rather than in the `c.` or `n.` spelling it was read
-/// through.
+/// `result`, with a [`HgvsError::NotAnExonBorder`],
+/// [`HgvsError::OffsetPastIntron`] or [`HgvsError::PositionPastAnySequence`]
+/// on `r`'s transcript naming the position in `r.`, as `r` writes it, rather
+/// than in the `c.` or `n.` spelling it was read through.
 fn as_rna_error<T>(r: &RVariant, result: Result<T, HgvsError>) -> Result<T, HgvsError> {
     let in_rna = |position: String| match position.split_once('.') {
         Some(("c" | "n", rest)) => format!("r.{rest}"),
@@ -1153,6 +1153,13 @@ fn as_rna_error<T>(r: &RVariant, result: Result<T, HgvsError>) -> Result<T, Hgvs
             accession,
             position: in_rna(position),
             intron_length,
+        },
+        HgvsError::PositionPastAnySequence {
+            accession,
+            position,
+        } if accession == r.ac => HgvsError::PositionPastAnySequence {
+            accession,
+            position: in_rna(position),
         },
         other => other,
     })
@@ -3599,11 +3606,13 @@ impl<'a> VariantMapper<'a> {
     /// Returns `Ok(true)` when they hold, or when the edit writes none (or
     /// only a length); `Ok(false)` where an operation reading the description
     /// refuses it with [`HgvsError::ReferenceMismatch`],
-    /// [`HgvsError::PositionOutsideSequence`], [`HgvsError::NotAnExonBorder`]
-    /// or [`HgvsError::OffsetPastIntron`]: a written base the reference lacks,
-    /// a position past its end, an intronic offset from a base that is not an
-    /// exon border and one past the end of its intron are each the reference
-    /// contradicting the description.
+    /// [`HgvsError::PositionOutsideSequence`], [`HgvsError::NotAnExonBorder`],
+    /// [`HgvsError::OffsetPastIntron`] or
+    /// [`HgvsError::PositionPastAnySequence`]: a written base the reference
+    /// lacks, a position past its end or past the end of any sequence, an
+    /// intronic offset from a base that is not an exon border and one past
+    /// the end of its intron are each the reference contradicting the
+    /// description.
     ///
     /// # Errors
     ///
@@ -3626,7 +3635,8 @@ impl<'a> VariantMapper<'a> {
                 HgvsError::ReferenceMismatch { .. }
                 | HgvsError::PositionOutsideSequence { .. }
                 | HgvsError::NotAnExonBorder { .. }
-                | HgvsError::OffsetPastIntron { .. },
+                | HgvsError::OffsetPastIntron { .. }
+                | HgvsError::PositionPastAnySequence { .. },
             ) => Ok(false),
             Err(e) => Err(e),
         }

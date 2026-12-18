@@ -1,9 +1,9 @@
 //! A position or an intronic offset is a 32-bit number, and so is every
 //! position it is projected to. A description whose number, added to the
 //! start of the CDS or to the end of an exon, leaves that range is refused
-//! with the error its smaller neighbour gets, or with a `ValidationError`
-//! where the sum is past the end of any sequence. Each test names one
-//! operation at one limit.
+//! with the error its smaller neighbour gets, or as a position past the end
+//! of any sequence, which names the position as the description writes it.
+//! Each test names one operation at one limit.
 
 mod support;
 
@@ -101,29 +101,45 @@ fn assert_validation_error<T: std::fmt::Debug>(result: Result<T, HgvsError>, nee
     }
 }
 
+/// `result` is the refusal of `position` of `accession` as past the end of
+/// any sequence.
+fn assert_past_any_sequence<T: std::fmt::Debug>(
+    result: Result<T, HgvsError>,
+    accession: &str,
+    position: &str,
+) {
+    match result {
+        Err(HgvsError::PositionPastAnySequence {
+            accession: found_accession,
+            position: found_position,
+        }) => assert_eq!(
+            (found_accession.as_str(), found_position.as_str()),
+            (accession, position)
+        ),
+        other => {
+            panic!("expected {accession}:{position} refused as past any sequence, got {other:?}")
+        }
+    }
+}
+
 #[test]
 fn c_to_g_refuses_a_coding_position_whose_index_is_past_any_sequence() {
     // The CDS starts at index 3, so c.2147483647 is index 2147483649.
-    assert_validation_error(
-        c_to_g("NM_P.1:c.2147483647del"),
-        "past the end of any sequence",
-    );
+    assert_past_any_sequence(c_to_g("NM_P.1:c.2147483647del"), "NM_P.1", "c.2147483647");
 }
 
 #[test]
 fn c_to_g_refuses_a_position_after_the_stop_whose_index_is_past_any_sequence() {
-    assert_validation_error(
-        c_to_g("NM_P.1:c.*2147483647del"),
-        "past the end of any sequence",
-    );
+    assert_past_any_sequence(c_to_g("NM_P.1:c.*2147483647del"), "NM_P.1", "c.*2147483647");
 }
 
 #[test]
 fn c_to_g_refuses_an_offset_downstream_of_the_last_base_past_any_sequence() {
     // c.*3 is genome index 59; 2147483647 bases on is past a 32-bit position.
-    assert_validation_error(
+    assert_past_any_sequence(
         c_to_g("NM_P.1:c.*3+2147483647del"),
-        "NM_P.1:c.*3+2147483647 counts past the end of any sequence",
+        "NM_P.1",
+        "c.*3+2147483647",
     );
 }
 
@@ -131,10 +147,38 @@ fn c_to_g_refuses_an_offset_downstream_of_the_last_base_past_any_sequence() {
 fn c_to_g_refuses_an_offset_upstream_of_the_first_base_past_any_sequence_on_the_minus_strand() {
     // c.-3 is genome index 59 of the minus strand's genome, and upstream of
     // it the genome's indices rise.
-    assert_validation_error(
+    assert_past_any_sequence(
         c_to_g("NM_M.1:c.-3-2147483647del"),
-        "NM_M.1:c.-3-2147483647 counts past the end of any sequence",
+        "NM_M.1",
+        "c.-3-2147483647",
     );
+}
+
+#[test]
+fn r_to_g_names_an_offset_past_any_sequence_as_the_rna_description_writes_it() {
+    let provider = provider();
+    let SequenceVariant::Rna(r) = parse_hgvs_variant("NM_P.1:r.*3+2147483647del").unwrap() else {
+        panic!("not r.");
+    };
+    assert_past_any_sequence(
+        VariantMapper::new(&provider).r_to_g(&r, None),
+        "NM_P.1",
+        "r.*3+2147483647",
+    );
+}
+
+#[test]
+fn validate_answers_false_for_a_coding_position_whose_index_is_past_any_sequence() {
+    let provider = provider();
+    let variant = parse_hgvs_variant("NM_P.1:c.2147483647del").unwrap();
+    assert!(!VariantMapper::new(&provider).validate(&variant).unwrap());
+}
+
+#[test]
+fn validate_answers_false_for_an_offset_past_any_sequence() {
+    let provider = provider();
+    let variant = parse_hgvs_variant("NM_P.1:c.*3+2147483647del").unwrap();
+    assert!(!VariantMapper::new(&provider).validate(&variant).unwrap());
 }
 
 #[test]

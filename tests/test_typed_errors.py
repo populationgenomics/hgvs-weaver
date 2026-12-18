@@ -93,6 +93,15 @@ def test_an_offset_past_its_intron_carries_the_introns_length(mapper: weaver.Var
     assert (error.accession, error.position, error.intron_length) == ("NM_T.1", "c.5+6", 5)
 
 
+def test_a_position_past_any_sequence_carries_the_position_as_written(mapper: weaver.VariantMapper) -> None:
+    with pytest.raises(weaver.PositionOutsideSequenceError) as raised:
+        mapper.c_to_g(weaver.parse("NM_T.1:c.*2147483647del"))
+
+    error = raised.value
+    assert isinstance(error, weaver.PositionPastAnySequenceError)
+    assert (error.accession, error.position) == ("NM_T.1", "c.*2147483647")
+
+
 class UnreadAlignmentProvider(Provider):
     """NM_T.1 with a second exon whose alignment ends with a letter that is no CIGAR operation."""
 

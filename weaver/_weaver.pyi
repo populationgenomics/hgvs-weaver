@@ -213,12 +213,25 @@ class PositionOutsideSequenceError(HGVSError):
     position, of the protein for p., where a protein served without its stop has the stop one past its last residue. An
     insertion needs both its flanking bases, so one after the last base is outside too. An intronic offset counted from
     a base that is not the exon border its sign needs (+k from the last base of an exon, -k from the first), or one
-    counting past the end of its intron, names no position of the transcript either. Each case is a subclass. Raised by
-    every operation that reads the positions; Variant.validate answers False instead.
+    counting past the end of its intron, names no position of the transcript either, and nor does a position numbered or
+    counted past the 32 bits a position is held in. Each case is a subclass. Raised by every operation that reads the
+    positions; Variant.validate answers False instead.
     """
     def __new__(cls, message: str, accession: str) -> Self: ...
     @property
     def accession(self) -> str: ...
+
+@final
+class PositionPastAnySequenceError(PositionOutsideSequenceError):
+    """
+    A position past the end of any sequence.
+
+    position is the position as written ("c.*2147483647", "c.*3+2147483647"): its transcript index, or the genomic index
+    its offset counts to, is past the 32 bits a position is held in.
+    """
+    def __new__(cls, message: str, accession: str, position: str) -> PositionPastAnySequenceError: ...
+    @property
+    def position(self) -> str: ...
 
 @final
 class PositionPastEndError(PositionOutsideSequenceError):

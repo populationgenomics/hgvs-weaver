@@ -328,7 +328,7 @@ impl ReferenceMismatchError {
     }
 }
 
-#[doc = "A description names a position its reference, accession, does not have.\n\nThe reference ends at the end of the genome for g. and m., of the transcript record for an exonic c., n. or r. position, of the protein for p., where a protein served without its stop has the stop one past its last residue. An insertion needs both its flanking bases, so one after the last base is outside too. An intronic offset counted from a base that is not the exon border its sign needs (+k from the last base of an exon, -k from the first), or one counting past the end of its intron, names no position of the transcript either. Each case is a subclass. Raised by every operation that reads the positions; Variant.validate answers False instead."]
+#[doc = "A description names a position its reference, accession, does not have.\n\nThe reference ends at the end of the genome for g. and m., of the transcript record for an exonic c., n. or r. position, of the protein for p., where a protein served without its stop has the stop one past its last residue. An insertion needs both its flanking bases, so one after the last base is outside too. An intronic offset counted from a base that is not the exon border its sign needs (+k from the last base of an exon, -k from the first), or one counting past the end of its intron, names no position of the transcript either, and nor does a position numbered or counted past the 32 bits a position is held in. Each case is a subclass. Raised by every operation that reads the positions; Variant.validate answers False instead."]
 #[pyclass(extends = HGVSError, subclass, weakref, module = "weaver._weaver")]
 pub struct PositionOutsideSequenceError {
     message: String,
@@ -425,6 +425,21 @@ impl OffsetPastIntronError {
             position,
             intron_length,
         })
+    }
+}
+
+#[doc = "A position past the end of any sequence.\n\nposition is the position as written (\"c.*2147483647\", \"c.*3+2147483647\"): its transcript index, or the genomic index its offset counts to, is past the 32 bits a position is held in."]
+#[pyclass(extends = PositionOutsideSequenceError, weakref, module = "weaver._weaver")]
+pub struct PositionPastAnySequenceError {
+    #[pyo3(get)]
+    position: String,
+}
+
+#[pymethods]
+impl PositionPastAnySequenceError {
+    #[new]
+    fn new(message: String, accession: String, position: String) -> PyClassInitializer<Self> {
+        position_outside(message, accession).add_subclass(PositionPastAnySequenceError { position })
     }
 }
 
@@ -549,6 +564,14 @@ fn py_error(e: &HgvsError, context: String) -> PyErr {
             accession.clone(),
             position.clone(),
             *intron_length,
+        )),
+        HgvsError::PositionPastAnySequence {
+            accession,
+            position,
+        } => PyErr::new::<PositionPastAnySequenceError, _>((
+            context + &e.to_string(),
+            accession.clone(),
+            position.clone(),
         )),
         HgvsError::Unplaced { accession } => {
             PyErr::new::<UnplacedError, _>((context + &e.to_string(), accession.clone()))
@@ -1882,6 +1905,10 @@ fn _weaver(m: &Bound<'_, PyModule>) -> PyResult<()> {
         (
             "OffsetPastIntronError",
             m.py().get_type::<OffsetPastIntronError>(),
+        ),
+        (
+            "PositionPastAnySequenceError",
+            m.py().get_type::<PositionPastAnySequenceError>(),
         ),
         ("CisMemberError", m.py().get_type::<CisMemberError>()),
     ] {

@@ -527,7 +527,9 @@ impl TranscriptMapper {
     }
 
     /// Projects a coding position and anchor to a 0-based transcript position.
-    /// An anchor on an open CDS end is an error.
+    /// An anchor on an open CDS end is an error, and so is a position whose
+    /// transcript index is past 32 bits
+    /// ([`HgvsError::PositionPastAnySequence`]).
     pub fn c_to_n(&self, c_pos: TranscriptPos, anchor: Anchor) -> Result<TranscriptPos, HgvsError> {
         self.check_anchor(anchor)?;
         let index = match anchor {
@@ -547,13 +549,17 @@ impl TranscriptMapper {
                 (cds_end.0 + 1).checked_add(c_pos.0)
             }
         };
-        index.map(TranscriptPos).ok_or_else(|| {
-            HgvsError::ValidationError(format!(
-                "{}: a position numbered {} is past the end of any sequence",
-                self.transcript.ac,
-                i64::from(c_pos.0) + 1
-            ))
-        })
+        // The sum leaves the range only upwards, from a base numbered above 0.
+        index
+            .map(TranscriptPos)
+            .ok_or_else(|| HgvsError::PositionPastAnySequence {
+                accession: self.transcript.ac.clone(),
+                position: format!(
+                    "c.{}{}",
+                    if anchor == Anchor::CdsEnd { "*" } else { "" },
+                    i64::from(c_pos.0) + 1
+                ),
+            })
     }
 
     /// The half-open 0-based genomic range a transcript index occupies on the
@@ -582,7 +588,8 @@ impl TranscriptMapper {
     /// Projects a 0-based transcript position and offset to a 0-based genomic position.
     /// An exonic base the genome lacks has none and is an error, as is a
     /// nonzero offset from a base that is not the exon border its sign
-    /// needs ([`HgvsError::NotAnExonBorder`]).
+    /// needs ([`HgvsError::NotAnExonBorder`]) and one that counts to a
+    /// genomic index past 32 bits ([`HgvsError::PositionPastAnySequence`]).
     pub fn n_to_g(
         &self,
         n_pos: TranscriptPos,
@@ -670,13 +677,11 @@ impl TranscriptMapper {
             (Strand::Minus, true) => start.checked_sub(offset.0),
             (Strand::Minus, false) => end.checked_sub(offset.0),
         };
-        g.map(GenomicPos).ok_or_else(|| {
-            HgvsError::ValidationError(format!(
-                "{}:{} counts past the end of any sequence",
-                self.transcript.ac,
-                written()
-            ))
-        })
+        g.map(GenomicPos)
+            .ok_or_else(|| HgvsError::PositionPastAnySequence {
+                accession: self.transcript.ac.clone(),
+                position: written(),
+            })
     }
 
     /// The refusal of an intronic offset from `n_pos`, a base the transcript
