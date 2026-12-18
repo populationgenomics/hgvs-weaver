@@ -162,9 +162,9 @@ terms depend on something it does not know, or would take rules too intricate to
   the border, or an insertion between an exon's last base and the base beyond it, changes how the transcript is spliced,
   and the terms follow from the splicing. VEP reports the windows it overlaps together with `coding_sequence_variant`. A
   range written from one exon into the next is the genomic range, intron included, and is refused as it is written,
-  whatever a delins over it writes back. The transcript's first and last bases are borders too: an insertion there is in
-  the transcript or in its flank, and nothing says which.
-- **A whole exon.** A change that removes every base of an exon, with or without the introns around it.
+  whatever a delins over it writes back. A change that removes every base of an exon, with or without the introns around
+  it, is refused with them. The transcript's first and last bases are borders too: an insertion there is in the
+  transcript or in its flank, and nothing says which.
 - **A short intron.** Ensembl takes an intron of thirteen bases or fewer for an artefact of the placement and reads a
   change in it as exonic, so a splice term there would mean something else than it does in Ensembl's answers. A change
   in such an intron, or in the three exon bases beside it, is refused.
@@ -182,15 +182,15 @@ terms depend on something it does not know, or would take rules too intricate to
   `NM_000518.5:c.441_443delinsGTG` changes the last residue and writes the stop codon `TAA` as `TGA`.
 - **An alignment gap.** An exon aligned to the genome with a gap holds bases that only one of the transcript record and
   the genome has, so a base of it is not at one distance from the exon's borders on both. Every change in such an exon
-  is refused, and so is a change in an intron that could be written into it. An exon that differs from the genome in a
-  base and has no gap is read on the record.
+  is refused. So is an insertion or deletion in an intron that reaches the exon's border, whether or not it can be
+  written into the exon: the exon's base at the border would say, and it is not read. An exon that differs from the
+  genome in a base and has no gap is read on the record.
 - **A stop codon the reference reads through.** A coding sequence with an in-frame `TAG` or `TAA` before its stop is a
   read-through isoform. The protein reading follows a selenocysteine `TGA` into the edited sequence and no other stop
   codon ([Open questions](#open-questions)), so a coding change on such a transcript is refused.
-- **An open coding sequence, or one with no stop codon.** The record lacks its start codon or its stop codon, or the
-  transcript model declares a last codon that is not a stop. A change is refused when its terms depend on the missing
-  codon: a coding change, a position numbered from the missing codon, a change after a coding sequence whose end is not
-  known. A change in an intron, in the UTR at the other end, or in a flank is answered.
+- **An open coding sequence, or one with no stop codon.** The record lacks its start codon or its stop codon, the
+  transcript model numbers the coding sequence from a codon at which translation does not start, or it declares a last
+  codon that is not a stop. Every change on such a transcript is refused, in an intron or a flank too.
 - **A mitochondrial transcript.** The protein reading uses the standard genetic code, and a transcript on the
   mitochondrial genome is translated by another. The transcript model does not state a genetic code, so such a
   transcript is known by the name of the sequence it is placed on: `MT`, `chrM`, `chrMT`, `M`, or `NC_012920` or

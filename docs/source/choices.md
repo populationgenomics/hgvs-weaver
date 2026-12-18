@@ -3376,9 +3376,10 @@ ______________________________________________________________________
 > **A change has no terms when it lies across an exon border or can be written on either side of one, is written as a
 > range from one exon into the next, removes a whole exon, has positions in an intron or a flank that differ in their
 > terms, adds or removes bases at the start codon or the stop codon, lies in an exon aligned to the genome with a gap,
-> is on a coding sequence that reads through a stop codon, depends on a start or stop codon the coding sequence lacks,
-> is on a transcript of the mitochondrial genome, lies more than 5,000 bases from the transcript, or is a cis allele.
-> `consequence_terms` fails with `NoConsequenceTerms` and the reason; no term stands in for one that is not known.**
+> is on a coding sequence that reads through a stop codon, is on a coding sequence that is open at an end or lacks its
+> start codon or its stop codon, is on a transcript of the mitochondrial genome, lies more than 5,000 bases from the
+> transcript, or is a cis allele. `consequence_terms` fails with `NoConsequenceTerms` and the reason; no term stands in
+> for one that is not known.**
 
 Each of these is a change weaver reads, projects and normalises. Its terms need something more, or they need rules too
 intricate for a caller to trust. An application that gets a refusal can look at the change itself, and it cannot tell a
@@ -3402,18 +3403,19 @@ can change the residue beside the codon too, and one term does not say both. A c
 the coding sequence's first base is refused as well.
 
 An exon whose alignment to the genome has a gap holds bases that only one of the transcript record and the genome has,
-so a base of it is not at one distance from the exon's borders on both. Every change in such an exon is refused, and so
-is a change in an intron that could be written into it. An exon that differs from the genome in a base and has no gap is
-read on the record.
+so a base of it is not at one distance from the exon's borders on both. Every change in such an exon is refused. So is
+an insertion or deletion in an intron that reaches the exon's border, whether or not it can be written into the exon:
+the exon's base at the border would say, and it is not read. An exon that differs from the genome in a base and has no
+gap is read on the record.
 
 On a coding sequence that reads through a `TAG` or `TAA`, the protein reading takes that codon for a stop in the edited
 sequence. A transcript placed on the mitochondrial genome is translated by another genetic code than the one the protein
 reading uses; the genome is recognised by its name, `MT`, `chrM`, `chrMT` or `M`, or its RefSeq accession, `NC_012920`
 or `NC_001807`.
 
-On a coding sequence that is open at one end, or declared to end at a codon that is not a stop, a change in an intron,
-in the UTR at the other end or in a flank has its terms; a coding change, a position numbered from the missing codon,
-and a change after a coding sequence whose end is not known do not.
+On a coding sequence that is open at one end, numbered from a codon at which translation does not start, or declared to
+end at a codon that is not a stop, every change is refused. A change in an intron, in the UTR at the other end or in a
+flank does not depend on the missing codon, and answering those took a check at each place a term is stated.
 
 A transcript model whose coding sequence does not lie in its record, or that declares one end of a coding sequence and
 not the other, is not refused but an error, a `ValidationError`, as is a position too large to count.
@@ -3434,7 +3436,7 @@ not start; `NM_MT.1` is placed on `NC_012920.1`):
 | `NM_F.1:c.7_8insA`              | `→` | refused, `AcrossExonBorder`                 | between two exons: two places on the genome                     |
 | `NM_F.1:c.6_8delinsGCT`         | `→` | refused, `AcrossExonBorder`                 | a range from one exon into the next                             |
 | `NM_F.1:c.*10dup`               | `→` | refused, `AcrossExonBorder`                 | the copy goes in after the transcript's last base               |
-| `NM_F.1:c.8_21del`              | `→` | refused, `WholeExon`                        |                                                                 |
+| `NM_F.1:c.8_21del`              | `→` | refused, `AcrossExonBorder`                 | every base of an exon                                           |
 | `NM_F.1:c.7+2_7+3insA`          | `→` | refused, `PositionsDiffer`                  | after `+2` in the splice region, after `+3` in the donor region |
 | `NM_F.1:c.2del`                 | `→` | refused, `AcrossStartCodon`                 | in the start codon                                              |
 | `NM_F.1:c.-3_-1del`             | `→` | refused, `AcrossStartCodon`                 | ends at the base before the start codon                         |
@@ -3460,7 +3462,7 @@ not start; `NM_MT.1` is placed on `NC_012920.1`):
 | `NM_MM.1:c.16A>C`               | `→` | `missense_variant`                          | read on the record                                              |
 | `NM_RT.1:c.4A>G`                | `→` | refused, `ReadThroughStop`                  |                                                                 |
 | `NM_OPEN.1:c.14A>G`             | `→` | refused, `OpenCds`                          |                                                                 |
-| `NM_OPEN.1:c.7+1G>A`            | `→` | `splice_donor_variant`                      | the missing stop codon has no part in it                        |
+| `NM_OPEN.1:c.7+1G>A`            | `→` | refused, `OpenCds`                          | every change on the transcript                                  |
 | `NM_INT.1:c.-3_-2insG`          | `→` | refused, `OpenCds`                          | the bases before the first codon may be coding                  |
 | `NM_NS.1:c.10G>A`               | `→` | refused, `NoStopCodon`                      | the CDS is declared to end at `CCC`                             |
 | `NM_MT.1:c.14A>G`               | `→` | refused, `MitochondrialTranscript`          |                                                                 |
@@ -3481,7 +3483,7 @@ not start; `NM_MT.1` is placed on `NC_012920.1`):
   has several positions.
 
 <details>
-<summary><strong>Tests asserting this choice (117)</strong></summary>
+<summary><strong>Tests asserting this choice (115)</strong></summary>
 
 `consequence_terms_test::a_deletion_from_an_exon_into_its_intron`, `::a_deletion_from_an_intron_into_its_exon`,
 `::an_insertion_between_an_exons_last_base_and_the_intron`,
@@ -3513,9 +3515,7 @@ not start; `NM_MT.1` is placed on `NC_012920.1`):
 `::the_same_insertion_written_as_a_duplication_of_that_base`, `::on_the_minus_strand_the_same_duplication`,
 `::a_duplication_of_the_bases_before_the_start_codon`, `::a_duplication_of_the_start_codon`,
 `::a_duplication_from_the_5_utr_past_the_start_codon`,
-`::a_deletion_of_the_base_before_a_start_codon_that_begins_with_the_same_base`,
-`::a_deletion_from_the_5_utr_into_a_first_codon_that_does_not_initiate`,
-`::an_insertion_before_a_first_codon_that_does_not_initiate`, `::a_deletion_inside_the_stop_codon`,
+`::a_deletion_of_the_base_before_a_start_codon_that_begins_with_the_same_base`, `::a_deletion_inside_the_stop_codon`,
 `::a_deletion_into_the_stop_codon_that_leaves_the_last_residue`,
 `::a_deletion_of_the_last_codon_that_could_be_written_into_the_stop_codon`,
 `::a_deletion_from_the_stop_codon_into_the_3_utr`, `::an_insertion_between_the_last_codon_and_the_stop_codon`,
@@ -3541,23 +3541,24 @@ not start; `NM_MT.1` is placed on `NC_012920.1`):
 `::a_coding_change_on_a_transcript_of_the_mitochondrial_genome`,
 `::an_intron_change_on_a_transcript_of_the_mitochondrial_genome`,
 `::a_coding_change_where_the_reference_reads_through_a_stop_that_is_not_tga`,
-`::a_coding_change_on_a_cds_open_at_an_end`, `::a_position_numbered_from_the_open_end_of_a_cds`,
-`::a_position_numbered_from_the_open_start_of_a_cds`, `::an_intronic_position_numbered_from_the_open_start_of_a_cds`,
+`::a_coding_change_on_a_cds_open_at_its_3_end`, `::a_position_numbered_from_the_open_end_of_a_cds`,
+`::an_intron_change_on_a_cds_open_at_its_3_end`, `::a_5_utr_change_on_a_cds_open_at_its_3_end`,
+`::a_flank_change_on_a_cds_open_at_its_3_end`, `::a_position_numbered_from_the_open_start_of_a_cds`,
+`::a_3_utr_change_on_a_cds_open_at_its_5_end`, `::a_coding_change_on_a_cds_whose_first_codon_does_not_initiate`,
 `::a_change_before_a_first_codon_that_does_not_initiate`,
 `::a_coding_change_on_a_cds_declared_to_end_at_a_codon_that_is_not_a_stop`,
-`::a_change_after_a_cds_declared_to_end_at_a_codon_that_is_not_a_stop`, `::a_change_5001_bases_before_the_transcript`,
-`::a_change_5001_bases_after_the_transcript`, `::an_insertion_with_a_base_5001_before_the_transcript_beside_it`,
-`::a_cis_allele`, `::a_deletion_in_the_5_utr_that_no_spelling_brings_to_the_start_codon`,
+`::a_change_after_a_cds_declared_to_end_at_a_codon_that_is_not_a_stop`,
+`::a_5_utr_change_on_a_cds_declared_to_end_at_a_codon_that_is_not_a_stop`,
+`::an_intron_change_on_a_cds_declared_to_end_at_a_codon_that_is_not_a_stop`,
+`::a_change_5001_bases_before_the_transcript`, `::a_change_5001_bases_after_the_transcript`,
+`::an_insertion_with_a_base_5001_before_the_transcript_beside_it`, `::a_cis_allele`,
+`::a_deletion_in_the_5_utr_that_no_spelling_brings_to_the_start_codon`,
 `::an_insertion_in_the_5_utr_that_no_spelling_brings_to_the_start_codon`,
 `::a_deletion_in_the_3_utr_that_no_spelling_brings_to_the_stop_codon`,
 `::an_insertion_in_the_3_utr_that_no_spelling_brings_to_the_stop_codon`,
 `::a_base_of_another_exon_than_the_one_aligned_with_a_gap`,
 `::a_base_the_record_and_the_genome_differ_in_is_read_on_the_record`,
-`::an_intron_base_beside_an_exon_aligned_with_a_gap`, `::an_intron_of_a_transcript_whose_cds_is_open_at_an_end`,
-`::the_5_utr_of_a_transcript_whose_cds_is_open_at_its_other_end`,
-`::the_flank_of_a_transcript_whose_cds_is_open_at_an_end`,
-`::the_3_utr_of_a_transcript_whose_cds_is_open_at_its_other_end`,
-`::the_5_utr_of_a_transcript_whose_cds_has_no_stop_codon`, `::an_intron_of_a_transcript_whose_cds_has_no_stop_codon`,
+`::an_intron_base_beside_an_exon_aligned_with_a_gap`,
 `::a_deletion_whose_nearest_base_is_5000_before_the_transcript_is_upstream`,
 `::a_cds_declared_past_the_last_base_of_its_record`, `::a_cds_declared_to_end_before_it_starts`,
 `::a_cds_declared_with_a_start_and_no_end`, `::an_intron_of_a_transcript_whose_cds_is_declared_with_a_start_and_no_end`,

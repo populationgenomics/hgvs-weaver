@@ -135,12 +135,11 @@ macro_rules! refusals {
 
 refusals! {
     /// The change covers bases on both sides of an exon border, or can be
-    /// written on either side of one, or is an insertion at one: what the
-    /// transcript becomes depends on how it is then spliced. The transcript's
-    /// first and last bases are borders too.
+    /// written on either side of one, or is an insertion at one, or removes
+    /// every base of an exon: what the transcript becomes depends on how it
+    /// is then spliced. The transcript's first and last bases are borders
+    /// too.
     AcrossExonBorder,
-    /// The change removes every base of an exon.
-    WholeExon,
     /// The change is in an intron of thirteen bases or fewer, or in the three
     /// exon bases beside one: Ensembl does not read such an intron as one, so
     /// its terms there have no agreed meaning.
@@ -161,21 +160,23 @@ refusals! {
     /// writes more than one base as another, one of them in the stop codon.
     AcrossStopCodon,
     /// The change lies in an exon whose alignment to the genome has a gap,
-    /// or can be written into one: the exon holds bases that only one of the
-    /// transcript record and the genome has, so a base of it is not at one
-    /// distance from the exon's borders on both.
+    /// or is an insertion or deletion in an intron that reaches such an
+    /// exon's border: the exon holds bases that only one of the transcript
+    /// record and the genome has, so a base of it is not at one distance from
+    /// the exon's borders on both, and the base at the border, which would
+    /// say whether the change can be written into the exon, is not read.
     AlignmentGap,
     /// The reference protein reads through a stop codon that is not a
     /// selenocysteine `TGA`, and the protein reading does not read the edited
     /// sequence through it.
     ReadThroughStop,
-    /// The terms depend on a codon the coding sequence lacks: it is open at
-    /// an end, so the record does not carry its start codon or its stop
-    /// codon, or it is numbered from a codon at which translation does not
-    /// start and the change lies before that codon.
+    /// The transcript's coding sequence is open at an end, so the record
+    /// does not carry its start codon or its stop codon, or it is numbered
+    /// from a codon at which translation does not start. Every change on
+    /// such a transcript is refused.
     OpenCds,
-    /// The terms depend on where the coding sequence ends, and the last codon
-    /// the transcript model declares is not a stop codon.
+    /// The last codon the transcript model declares for the coding sequence
+    /// is not a stop codon. Every change on such a transcript is refused.
     NoStopCodon,
     /// The transcript is placed on a sequence named as the human
     /// mitochondrial genome is, whose genetic code the protein reading does
@@ -191,10 +192,9 @@ impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Refusal::AcrossExonBorder => {
-                "lies across an exon border, or can be written on either side of one, where its \
-                 consequence depends on how the transcript is then spliced"
+                "lies across an exon border, can be written on either side of one, or removes a \
+                 whole exon, where its consequence depends on how the transcript is then spliced"
             }
-            Refusal::WholeExon => "removes every base of an exon",
             Refusal::ShortIntron => {
                 "lies in or beside an intron of thirteen bases or fewer, which Ensembl does not \
                  read as an intron"
@@ -213,20 +213,19 @@ impl fmt::Display for Refusal {
                  it, or writes more than one base as another at the stop codon"
             }
             Refusal::AlignmentGap => {
-                "lies in an exon whose alignment to the genome has a gap, or can be written \
-                 into one"
+                "lies in an exon whose alignment to the genome has a gap, or reaches the border \
+                 of one from an intron"
             }
             Refusal::ReadThroughStop => {
                 "is on a coding sequence that reads through a stop codon other than a \
                  selenocysteine TGA, where its protein consequence is not predicted"
             }
             Refusal::OpenCds => {
-                "has terms that depend on a start or stop codon the transcript's coding \
-                 sequence does not carry"
+                "is on a transcript whose coding sequence is open at an end, or does not start \
+                 at a start codon"
             }
             Refusal::NoStopCodon => {
-                "has terms that depend on where the coding sequence ends, and it is not declared \
-                 to end at a stop codon"
+                "is on a transcript whose coding sequence is not declared to end at a stop codon"
             }
             Refusal::MitochondrialTranscript => {
                 "is on a transcript of the mitochondrial genome, whose genetic code its protein \
@@ -855,14 +854,6 @@ impl VariantMapper<'_> {
         if MITOCHONDRIAL_GENOMES.contains(&genome.split('.').next().unwrap_or(genome)) {
             return Err(refuse(Refusal::MitochondrialTranscript));
         }
-        // A position numbered from a codon the record lacks is nowhere.
-        if std::iter::once(&pos.start)
-            .chain(&pos.end)
-            .any(|p| am.check_anchor(p.anchor).is_err())
-        {
-            return Err(refuse(Refusal::OpenCds));
-        }
-        self.check_transcript_stated_on(v, &am)?;
         let record = self
             .refs
             .reference(v.ac(), IdentifierType::TranscriptAccession)
@@ -887,6 +878,22 @@ impl VariantMapper<'_> {
                 )))
             }
         };
+        // The protein reading needs the whole coding sequence, from a start
+        // codon to a stop codon, and no position is numbered from a codon
+        // the record lacks.
+        if let Some((start, end)) = cds {
+            if am.transcript.cds_start != CdsStart::Initiator || am.transcript.cds_end_open {
+                return Err(refuse(Refusal::OpenCds));
+            }
+            let ends_at_a_stop = (end + 1 - start).is_multiple_of(3)
+                && [&b"TAA"[..], b"TAG", b"TGA"]
+                    .iter()
+                    .any(|stop| record.as_bytes()[end - 2..=end].eq_ignore_ascii_case(stop));
+            if !ends_at_a_stop {
+                return Err(refuse(Refusal::NoStopCodon));
+            }
+        }
+        self.check_transcript_stated_on(v, &am)?;
         let line = Line {
             am: &am,
             layout: &layout,
@@ -932,17 +939,7 @@ impl VariantMapper<'_> {
         if x != last {
             // A range from one exon into the next is the genomic range, with
             // the introns between, and is not read on the record.
-            let removes_an_exon = matches!(edit, NaEdit::Del { .. } | NaEdit::RefAlt { .. })
-                && layout
-                    .exons
-                    .iter()
-                    .any(|e| start <= e.indices.0 && e.indices.1 <= end);
-            return Err(if removes_an_exon {
-                Refusal::WholeExon
-            } else {
-                Refusal::AcrossExonBorder
-            }
-            .into());
+            return Err(Refusal::AcrossExonBorder.into());
         }
         // A projection from the genome writes an insertion beside bases the
         // genome lacks over the whole run of them.
@@ -1004,24 +1001,8 @@ impl VariantMapper<'_> {
         let zones: Vec<Option<Zone>> = extents.iter().map(|e| layout.zone(*e)).collect();
         let zone = match zones.first() {
             Some(Some(zone)) if zones.iter().all(|other| *other == Some(*zone)) => *zone,
-            _ => {
-                // It covers an exon border, or can be written on either side.
-                let whole = change.removes()
-                    && extents.iter().any(|extent| {
-                        let (lo, hi) = extent.ends();
-                        matches!(extent, Extent::Bases(..))
-                            && layout
-                                .exons
-                                .iter()
-                                .any(|e| lo <= e.along.0 && e.along.1 <= hi)
-                    });
-                return Err(if whole {
-                    Refusal::WholeExon
-                } else {
-                    Refusal::AcrossExonBorder
-                }
-                .into());
-            }
+            // It covers an exon border, or can be written on either side.
+            _ => return Err(Refusal::AcrossExonBorder.into()),
         };
         let exons = layout.exons.len();
         let within_the_flank = |distance: i64| distance <= FLANK;
@@ -1092,7 +1073,7 @@ impl VariantMapper<'_> {
         change: &Change,
     ) -> Result<BTreeSet<ConsequenceTerm>, Unstated> {
         use ConsequenceTerm::*;
-        let (layout, transcript) = (line.layout, &line.am.transcript);
+        let layout = line.layout;
         let exon = &layout.exons[x];
         let (exon_first, exon_last) = (exon.indices.0, exon.indices.1 - 1);
         let everywhere = change
@@ -1112,7 +1093,7 @@ impl VariantMapper<'_> {
             false => &everywhere[..],
         };
         if change.removes() && on_record == [Extent::Bases(exon_first, exon_last)] {
-            return Err(Refusal::WholeExon.into());
+            return Err(Refusal::AcrossExonBorder.into());
         }
 
         let mut terms = BTreeSet::new();
@@ -1141,20 +1122,6 @@ impl VariantMapper<'_> {
             return Ok(terms);
         };
         let record = line.record;
-
-        let ends_at_a_stop = (cds_end + 1 - cds_start).is_multiple_of(3)
-            && [&b"TAA"[..], b"TAG", b"TGA"]
-                .iter()
-                .any(|stop| record.as_bytes()[cds_end - 2..=cds_end].eq_ignore_ascii_case(stop));
-        let end_is_known = || {
-            if transcript.cds_end_open {
-                Err(Refusal::OpenCds)
-            } else if !ends_at_a_stop {
-                Err(Refusal::NoStopCodon)
-            } else {
-                Ok(())
-            }
-        };
 
         // The change as one edit of the record: the bases from the first
         // that differs to the last, and what stands in their place.
@@ -1201,21 +1168,13 @@ impl VariantMapper<'_> {
         let (reaches_the_start_codon, reaches_the_stop_codon) =
             (reaches_codon(cds_start + 2), reaches_codon(cds_end));
         if to < cds_start && !reaches_the_start_codon {
-            if transcript.cds_start != CdsStart::Initiator {
-                return Err(Refusal::OpenCds.into());
-            }
             terms.insert(FivePrimeUtrVariant);
             return Ok(terms);
         }
         if from > cds_end && !reaches_the_stop_codon {
-            end_is_known()?;
             terms.insert(ThreePrimeUtrVariant);
             return Ok(terms);
         }
-        if transcript.cds_start == CdsStart::Open {
-            return Err(Refusal::OpenCds.into());
-        }
-        end_is_known()?;
         if from < cds_start || reaches_the_start_codon {
             return Err(Refusal::AcrossStartCodon.into());
         }
@@ -1236,7 +1195,7 @@ impl VariantMapper<'_> {
                 alt: edit.alt,
             },
             protein_ac: String::new(),
-            initiates: transcript.cds_start == CdsStart::Initiator,
+            initiates: true,
         })?;
         if reading.reads_through_another_stop() {
             return Err(Refusal::ReadThroughStop.into());

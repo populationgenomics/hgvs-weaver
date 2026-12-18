@@ -533,19 +533,6 @@ has_the_terms! {
     on_the_minus_strand_a_change_after_the_transcript_is_downstream:
         "NM_R.1:c.*10+100del" => ["downstream_gene_variant"];
 
-    an_intron_of_a_transcript_whose_cds_is_open_at_an_end:
-        "NM_OPEN.1:c.7+1G>A" => ["splice_donor_variant"];
-    the_5_utr_of_a_transcript_whose_cds_is_open_at_its_other_end:
-        "NM_OPEN.1:c.-3A>G" => ["5_prime_UTR_variant"];
-    the_flank_of_a_transcript_whose_cds_is_open_at_an_end:
-        "NM_OPEN.1:c.-6-100del" => ["upstream_gene_variant"];
-    the_3_utr_of_a_transcript_whose_cds_is_open_at_its_other_end:
-        "NM_OPEN5.1:c.*5T>C" => ["3_prime_UTR_variant"];
-    the_5_utr_of_a_transcript_whose_cds_has_no_stop_codon:
-        "NM_NS3.1:c.-3A>G" => ["5_prime_UTR_variant"];
-    an_intron_of_a_transcript_whose_cds_has_no_stop_codon:
-        "NM_NS3.1:c.7+1G>A" => ["splice_donor_variant"];
-
     a_base_of_another_exon_than_the_one_aligned_with_a_gap:
         "NM_GI.1:c.5A>G" => ["missense_variant", "splice_region_variant"];
     a_base_the_record_and_the_genome_differ_in_is_read_on_the_record:
@@ -596,7 +583,7 @@ is_refused! {
     a_refused_description_is_given_back_with_its_gene_symbol:
         "NM_F.1(GENE):c.7_8delinsGA" => AcrossExonBorder;
     a_deletion_of_bases_of_three_exons:
-        "NM_F.1:c.5_23del" => WholeExon;
+        "NM_F.1:c.5_23del" => AcrossExonBorder;
     a_duplication_of_the_transcripts_last_base:
         "NM_F.1:c.*10dup" => AcrossExonBorder;
     a_duplication_of_a_whole_exon_and_bases_beside_it:
@@ -606,9 +593,9 @@ is_refused! {
     a_duplication_of_an_introns_last_bases:
         "NM_F.1:c.8-3_8-1dup" => AcrossExonBorder;
     a_deletion_of_exactly_one_exon:
-        "NM_F.1:c.8_21del" => WholeExon;
+        "NM_F.1:c.8_21del" => AcrossExonBorder;
     a_deletion_from_one_intron_to_the_next:
-        "NM_F.1:c.7+5_22-5del" => WholeExon;
+        "NM_F.1:c.7+5_22-5del" => AcrossExonBorder;
     a_change_in_an_intron_of_thirteen_bases:
         "NM_S.1:c.7+1G>A" => ShortIntron;
     a_change_in_the_exon_bases_before_an_intron_of_thirteen_bases:
@@ -655,10 +642,6 @@ is_refused! {
         "NM_F.1:c.-2_5dup" => AcrossStartCodon;
     a_deletion_of_the_base_before_a_start_codon_that_begins_with_the_same_base:
         "NM_K.1:c.-1del" => AcrossStartCodon;
-    a_deletion_from_the_5_utr_into_a_first_codon_that_does_not_initiate:
-        "NM_INT.1:c.-2_2del" => AcrossStartCodon;
-    an_insertion_before_a_first_codon_that_does_not_initiate:
-        "NM_INT.1:c.-1_1insGCC" => AcrossStartCodon;
     a_deletion_inside_the_stop_codon:
         "NM_F.1:c.26del" => AcrossStopCodon;
     a_deletion_into_the_stop_codon_that_leaves_the_last_residue:
@@ -725,20 +708,32 @@ is_refused! {
         "NM_MT.1:c.7+1G>A" => MitochondrialTranscript;
     a_coding_change_where_the_reference_reads_through_a_stop_that_is_not_tga:
         "NM_RT.1:c.4A>G" => ReadThroughStop;
-    a_coding_change_on_a_cds_open_at_an_end:
+    a_coding_change_on_a_cds_open_at_its_3_end:
         "NM_OPEN.1:c.14A>G" => OpenCds;
     a_position_numbered_from_the_open_end_of_a_cds:
         "NM_OPEN.1:c.*5T>C" => OpenCds;
+    an_intron_change_on_a_cds_open_at_its_3_end:
+        "NM_OPEN.1:c.7+1G>A" => OpenCds;
+    a_5_utr_change_on_a_cds_open_at_its_3_end:
+        "NM_OPEN.1:c.-3A>G" => OpenCds;
+    a_flank_change_on_a_cds_open_at_its_3_end:
+        "NM_OPEN.1:c.-6-100del" => OpenCds;
     a_position_numbered_from_the_open_start_of_a_cds:
         "NM_OPEN5.1:c.14A>G" => OpenCds;
-    an_intronic_position_numbered_from_the_open_start_of_a_cds:
-        "NM_OPEN5.1:c.7+1G>A" => OpenCds;
+    a_3_utr_change_on_a_cds_open_at_its_5_end:
+        "NM_OPEN5.1:c.*5T>C" => OpenCds;
+    a_coding_change_on_a_cds_whose_first_codon_does_not_initiate:
+        "NM_INT.1:c.14A>G" => OpenCds;
     a_change_before_a_first_codon_that_does_not_initiate:
         "NM_INT.1:c.-3_-2insG" => OpenCds;
     a_coding_change_on_a_cds_declared_to_end_at_a_codon_that_is_not_a_stop:
         "NM_NS.1:c.10G>A" => NoStopCodon;
     a_change_after_a_cds_declared_to_end_at_a_codon_that_is_not_a_stop:
         "NM_NS3.1:c.*5C>G" => NoStopCodon;
+    a_5_utr_change_on_a_cds_declared_to_end_at_a_codon_that_is_not_a_stop:
+        "NM_NS3.1:c.-3A>G" => NoStopCodon;
+    an_intron_change_on_a_cds_declared_to_end_at_a_codon_that_is_not_a_stop:
+        "NM_NS3.1:c.7+1G>A" => NoStopCodon;
     a_change_5001_bases_before_the_transcript:
         "NM_F.1:c.-6-5001del" => BeyondFlank;
     a_change_5001_bases_after_the_transcript:
