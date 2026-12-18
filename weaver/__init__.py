@@ -87,7 +87,7 @@ class ExonData(TypedDict):
     reference_start: int
     reference_end: int
     alt_strand: int  # 1 for plus, -1 for minus
-    cigar: str  # Extended CIGAR string (e.g., "100=")
+    cigar: str  # CIGAR string of the operations =, M, X, I, D and N (e.g., "100="); anything else is a CigarError
 
 
 class _TranscriptRecord(TypedDict):
@@ -129,8 +129,9 @@ class TranscriptData(_TranscriptRecord, total=False):
     A model whose parts disagree is refused with ValidationError: a CDS with one
     end, or one that ends before it starts; a placement with no exon; an exon
     whose reference_end is before its reference_start, whose alt_strand is not
-    strand, that shares a genome base with another, or whose transcript indices
-    are not the ones its cigar and the exons before it give.
+    strand, that shares a genome base with another, whose cigar covers more or
+    fewer genome bases than reference_start to reference_end, or whose
+    transcript indices are not the ones its cigar and the exons before it give.
     """
 
     cds_start_open: bool

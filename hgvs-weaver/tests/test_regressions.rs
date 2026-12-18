@@ -26,7 +26,7 @@ fn regression_provider() -> Provider {
                 "NC_TEST",
                 Strand::Plus,
                 Some((0, 2000)),
-                vec![exon((0, 2000), (1000, 3000), Strand::Plus)],
+                vec![exon((0, 2000), (1000, 2999), Strand::Plus)],
             ))
             .protein_for(ac, np);
     }
@@ -120,7 +120,7 @@ fn delins_mismatch_provider() -> Provider {
             "NC_000001.11",
             Strand::Plus,
             Some((0, 4500)),
-            vec![exon((0, 5000), (0, 5000), Strand::Plus)],
+            vec![exon((0, 5000), (0, 4999), Strand::Plus)],
         ))
         .protein_for("NM_001008844.3", "NP_001008844.1")
 }

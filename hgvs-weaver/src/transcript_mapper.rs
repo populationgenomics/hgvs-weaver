@@ -57,8 +57,9 @@ struct Aligned {
 impl Aligned {
     /// The exons of `placement`, the placement of the transcript `ac`, once
     /// they are found to lie on the placement's strand, each over a genomic span
-    /// that runs forwards, in one order along the genome and the transcript,
-    /// with no base of the genome in two of them.
+    /// that runs forwards and that its alignment covers, in one order along
+    /// the genome and the transcript, with no base of the genome in two of
+    /// them.
     fn new(ac: &str, placement: &Placement) -> Result<Self, HgvsError> {
         if placement.exons.is_empty() {
             return Err(malformed(ac, "its placement has no exon"));
@@ -90,14 +91,34 @@ impl Aligned {
         }
         let mut cigar_mappers = Vec::with_capacity(exons.len());
         for exon in &exons {
-            if !exon.cigar.is_empty()
-                && exon.cigar != format!("{}M", (exon.reference_end.0 - exon.reference_start.0) + 1)
-                && exon.cigar != format!("{}=", (exon.reference_end.0 - exon.reference_start.0) + 1)
+            let span = exon.reference_end.0 - exon.reference_start.0 + 1;
+            if exon.cigar.is_empty()
+                || exon.cigar == format!("{span}M")
+                || exon.cigar == format!("{span}=")
             {
-                cigar_mappers.push(Some(crate::cigar::CigarMapper::new(&exon.cigar)?));
-            } else {
                 cigar_mappers.push(None);
+                continue;
             }
+            let cm = crate::cigar::CigarMapper::new(&exon.cigar).map_err(|e| match e {
+                HgvsError::CigarError(why) => {
+                    HgvsError::CigarError(format!("{ac}: the exon alignment {why}"))
+                }
+                other => other,
+            })?;
+            if cm.ref_len() != span {
+                return Err(malformed(
+                    ac,
+                    format_args!(
+                        "the exon at the genomic indices {} to {} holds {span} genome bases, \
+                         and its alignment {} covers {}",
+                        exon.reference_start.0,
+                        exon.reference_end.0,
+                        exon.cigar,
+                        cm.ref_len()
+                    ),
+                ));
+            }
+            cigar_mappers.push(Some(cm));
         }
         let aligned = Aligned {
             exons,
@@ -173,8 +194,11 @@ impl TranscriptMapper {
     /// a CDS with one end, or one that ends before it starts; a placement
     /// with no exon; an exon whose genomic span runs backwards, that is on
     /// the other strand from its placement, that shares a genome base with
-    /// another, or whose transcript indices are not the ones its alignment
-    /// and the exons before it give.
+    /// another, whose alignment covers more or fewer genome bases than its
+    /// span, or whose transcript indices are not the ones its alignment and
+    /// the exons before it give. A [`HgvsError::CigarError`] for an exon
+    /// alignment that is not a CIGAR string
+    /// ([`Cigar::from_str`](crate::cigar::Cigar)).
     pub fn new(transcript: TranscriptData) -> Result<Self, HgvsError> {
         transcript.cds()?;
         let aligned = transcript

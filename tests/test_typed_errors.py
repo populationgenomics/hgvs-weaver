@@ -93,6 +93,21 @@ def test_an_offset_past_its_intron_carries_the_introns_length(mapper: weaver.Var
     assert (error.accession, error.position, error.intron_length) == ("NM_T.1", "c.5+6", 5)
 
 
+class UnreadAlignmentProvider(Provider):
+    """NM_T.1 with a second exon whose alignment ends with a letter that is no CIGAR operation."""
+
+    def get_transcript(self, ac: str, _ref: str | None) -> dict[str, typing.Any]:
+        record = super().get_transcript(ac, _ref)
+        record["exons"][1]["cigar"] = "7=2Q"
+        return record
+
+
+def test_an_exon_alignment_that_is_no_cigar_string_is_a_cigar_error() -> None:
+    mapper = weaver.VariantMapper(UnreadAlignmentProvider())
+    with pytest.raises(weaver.CigarError, match="'Q', which is not one of the operations"):
+        mapper.c_to_g(weaver.parse("NM_T.1:c.6G>A"))
+
+
 def test_a_projection_of_an_unplaced_record_carries_its_accession(mapper: weaver.VariantMapper) -> None:
     with pytest.raises(weaver.UnsupportedOperationError) as raised:
         mapper.c_to_g(weaver.parse("NM_U.1:c.4A>G"))

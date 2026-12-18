@@ -12,11 +12,15 @@ pub struct Cigar {
     pub ops: Vec<CigarOp>,
 }
 
+/// The operations that take up bases of the reference, and of the target.
+const REF_OPS: &str = "=MXDN";
+const TGT_OPS: &str = "=MXI";
+
 impl Cigar {
     pub fn ref_len(&self) -> i32 {
         self.ops
             .iter()
-            .filter(|op| "=MXDN".contains(op.op))
+            .filter(|op| REF_OPS.contains(op.op))
             .map(|op| op.len)
             .sum()
     }
@@ -24,7 +28,7 @@ impl Cigar {
     pub fn tgt_len(&self) -> i32 {
         self.ops
             .iter()
-            .filter(|op| "=MXI".contains(op.op))
+            .filter(|op| TGT_OPS.contains(op.op))
             .map(|op| op.len)
             .sum()
     }
@@ -33,23 +37,57 @@ impl Cigar {
 impl FromStr for Cigar {
     type Err = HgvsError;
 
+    /// Reads an alignment written as a CIGAR string: one or more operations,
+    /// each a count followed by one of `=`, `M`, `X`, `I`, `D` and `N`. A
+    /// count may be left out and is then 1, as biocommons writes one.
+    ///
+    /// # Errors
+    ///
+    /// A [`HgvsError::CigarError`] for a string with no operation, a letter
+    /// that is not one of the six, a count of 0, a count with no operation
+    /// after it, or more bases on either sequence than a position counts.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let refused = |why: String| HgvsError::CigarError(format!("{s:?} {why}"));
+        let too_long = || refused("aligns more bases than a position counts".into());
         let mut ops = Vec::new();
-        let mut current_num = String::new();
+        let mut count: Option<i32> = None;
+        let (mut ref_len, mut tgt_len) = (0i32, 0i32);
         for c in s.chars() {
-            if c.is_ascii_digit() {
-                current_num.push(c);
-            } else {
-                let len = if current_num.is_empty() {
-                    1
-                } else {
-                    current_num.parse::<i32>().map_err(|_| {
-                        HgvsError::Other(format!("Invalid number in CIGAR string: {}", current_num))
-                    })?
-                };
-                current_num.clear();
-                ops.push(CigarOp { op: c, len });
+            if let Some(digit) = c.to_digit(10).and_then(|d| i32::try_from(d).ok()) {
+                let so_far = count.unwrap_or(0);
+                count = Some(
+                    so_far
+                        .checked_mul(10)
+                        .and_then(|n| n.checked_add(digit))
+                        .ok_or_else(too_long)?,
+                );
+                continue;
             }
+            let (on_ref, on_tgt) = (REF_OPS.contains(c), TGT_OPS.contains(c));
+            if !on_ref && !on_tgt {
+                return Err(refused(format!(
+                    "has {c:?}, which is not one of the operations =, M, X, I, D and N"
+                )));
+            }
+            let len = count.take().unwrap_or(1);
+            if len == 0 {
+                return Err(refused(format!("has an operation {c} of no bases")));
+            }
+            if on_ref {
+                ref_len = ref_len.checked_add(len).ok_or_else(too_long)?;
+            }
+            if on_tgt {
+                tgt_len = tgt_len.checked_add(len).ok_or_else(too_long)?;
+            }
+            ops.push(CigarOp { op: c, len });
+        }
+        if let Some(count) = count {
+            return Err(refused(format!(
+                "ends with the count {count} and no operation after it"
+            )));
+        }
+        if ops.is_empty() {
+            return Err(refused("has no operation".into()));
         }
         Ok(Cigar { ops })
     }
@@ -103,10 +141,10 @@ impl CigarMapper {
             ref_pos.push(ref_cur);
             tgt_pos.push(tgt_cur);
 
-            if "=MXDN".contains(op.op) {
+            if REF_OPS.contains(op.op) {
                 ref_cur += op.len;
             }
-            if "=MXI".contains(op.op) {
+            if TGT_OPS.contains(op.op) {
                 tgt_cur += op.len;
             }
         }
@@ -149,9 +187,9 @@ impl CigarMapper {
     ) -> Result<Projected, HgvsError> {
         let last_pos = *from_pos.last().unwrap();
         if strict_bounds && (pos < 0 || pos > last_pos) {
-            return Err(HgvsError::Other(
-                "Position is beyond the bounds of sequence".to_string(),
-            ));
+            return Err(HgvsError::CigarError(format!(
+                "position {pos} is outside the {last_pos} bases the alignment covers"
+            )));
         }
 
         let mut pos_i = 0;
@@ -182,7 +220,7 @@ impl CigarMapper {
                     })
                 }
             }
-            op => Err(HgvsError::Other(format!("Unsupported CIGAR op: {}", op))),
+            op => Err(HgvsError::CigarError(format!("Unsupported CIGAR op: {op}"))),
         }
     }
 }
@@ -286,6 +324,41 @@ mod tests {
                 run: (20, 25)
             }
         );
+    }
+
+    #[test]
+    fn a_string_that_is_not_a_cigar_is_refused() {
+        for not_a_cigar in [
+            "",
+            "5",
+            "5=3",
+            "0=",
+            "5=0D5=",
+            "5Q",
+            "5S",
+            "5H",
+            "5P",
+            "5m",
+            "5= ",
+            " 5=",
+            "-5=",
+            "5=;",
+            "2147483648=",
+            "2147483647=1=",
+            "2147483647I1I",
+        ] {
+            assert!(
+                matches!(Cigar::from_str(not_a_cigar), Err(HgvsError::CigarError(_))),
+                "{not_a_cigar:?}: {:?}",
+                Cigar::from_str(not_a_cigar)
+            );
+        }
+    }
+
+    #[test]
+    fn the_longest_alignment_a_position_counts_is_read() {
+        let cigar = Cigar::from_str("2147483647=").unwrap();
+        assert_eq!((cigar.ref_len(), cigar.tgt_len()), (i32::MAX, i32::MAX));
     }
 
     #[test]

@@ -5716,21 +5716,35 @@ ______________________________________________________________________
 > **A transcript model whose parts disagree is a `ValidationError` that names the transcript and the contradiction, from
 > every operation that numbers a position on it: a CDS with one end, or one that ends before it starts; a placement with
 > no exon; an exon whose genomic span runs backwards, that lies on the other strand from its placement, that shares a
-> genome base with another exon, or whose transcript indices are not the ones its alignment and the exons before it
-> give. A CDS that ends past the record's last base is refused where the protein is predicted.**
+> genome base with another exon, whose alignment covers more or fewer genome bases than its span, or whose transcript
+> indices are not the ones its alignment and the exons before it give. A CDS that ends past the record's last base is
+> refused where the protein is predicted. An exon alignment that is not a CIGAR string of the operations `=`, `M`, `X`,
+> `I`, `D` and `N` is a `CigarError`.**
 
-A model states some facts twice: the strand on the placement and on each exon, and an exon's length as its transcript
-indices and as its alignment. weaver reads each fact from one of the two places, so a model in which they disagree was
-read without a word about the other. A CDS declared from index 9 to index 3 numbered `c.3` as `c.*8`, and its protein
-consequence took a length below zero; an exon declared on the other strand projected to the complement of its bases.
-Each answer is what the model says in one place and contradicts what it says in another, which is a guess about which
-place is wrong.
+A model states some facts twice: the strand on the placement and on each exon, and an exon's length as its genomic span,
+as its transcript indices and in its alignment. weaver reads each fact from one of the two places, so a model in which
+they disagree was read without a word about the other. A CDS declared from index 9 to index 3 numbered `c.3` as `c.*8`,
+and its protein consequence took a length below zero; an exon declared on the other strand projected to the complement
+of its bases. Each answer is what the model says in one place and contradicts what it says in another, which is a guess
+about which place is wrong.
 
 The check is made once, when a transcript's positions are first needed, so no operation carries its own. The length of
 the record is not part of the model, so the CDS end is held against the record's sequence where it is read to predict
 the protein, and a transcript position past the last exon is refused as any position outside every exon is
 ([A position outside every exon is an error](#a-position-outside-every-exon-is-an-error)). A record that no genome
 places is written with no placement, and a placement with no exon is refused.
+
+An exon whose genomic end is written as the index after its last base, where the contract has the last index
+([Interval methods are half-open and 0-based](#interval-methods-are-half-open-and-0-based)), is found by its alignment,
+which covers one base fewer than the span. Read as written, the base after the exon projected to a transcript index the
+exon does not have.
+
+An alignment is read as biocommons reads one, with a count that may be left out and is then 1, and no more loosely: a
+letter that is no operation, a count of 0 and a count with no operation after it were each skipped, so a string cut
+short or mistyped aligned the exon as if it were whole. A clipped end is written as `I`, the operation that takes up
+transcript bases
+([A transcript base the genome lacks projects as an insertion](#a-transcript-base-the-genome-lacks-projects-as-an-insertion)),
+so `S`, `H` and `P` are refused with the other letters.
 
 **Example** (`NM_X.1` is 20 bases, two exons of ten on the plus strand at `g.11_20` and `g.31_40`, with its CDS at the
 transcript indices 3 to 17):
@@ -5744,11 +5758,16 @@ transcript indices 3 to 17):
 | `c_to_g   NM_X.1:c.8del`, exon 2 declared at `g.20_29`        | `→` | `ValidationError` | `g.20` is exon 1's last base   |
 | `c_to_g   NM_X.1:c.8del`, exon 2 declared as indices 10 to 21 | `→` | `ValidationError` | its alignment has ten bases    |
 | `g_to_c   NC_X.1:g.31del`, placement with no exon             | `→` | `ValidationError` |                                |
+| `c_to_g   NM_X.1:c.8del`, exon 2 aligned by `9=`              | `→` | `ValidationError` | its span has ten genome bases  |
+| `c_to_g   NM_X.1:c.8del`, exon 2 aligned by `10=5Q`           | `→` | `CigarError`      | `Q` is no operation            |
+| `c_to_g   NM_X.1:c.8del`, exon 2 aligned by `10=5`            | `→` | `CigarError`      | a count with no operation      |
+| `c_to_g   NM_X.1:c.8del`, exon 2 aligned by `0I10=`           | `→` | `CigarError`      | an operation of no bases       |
+| `c_to_g   NM_X.1:c.8del`, exon 2 aligned by `9==`             | `→` | `NC_X.1:g.31del`  | the second `=` is one base     |
 
 - **Spec (silent):** none; weaver's own interface.
 
 <details>
-<summary><strong>Tests asserting this choice (11)</strong></summary>
+<summary><strong>Tests asserting this choice (22)</strong></summary>
 
 `malformed_transcript_model_test::the_well_formed_model_projects`, `::c_to_p_refuses_a_cds_that_ends_before_it_starts`,
 `::normalize_refuses_a_cds_that_ends_before_it_starts`,
@@ -5756,7 +5775,16 @@ transcript indices 3 to 17):
 `::c_to_g_refuses_an_exon_whose_genomic_span_runs_backwards`,
 `::c_to_g_refuses_an_exon_on_the_other_strand_from_its_placement`, `::c_to_g_refuses_exons_that_share_a_genome_base`,
 `::c_to_g_refuses_exons_whose_transcript_order_is_not_their_genomic_order`,
-`::c_to_g_refuses_an_exon_declared_longer_than_its_alignment`, `::g_to_c_refuses_a_placement_with_no_exon`.
+`::c_to_g_refuses_an_exon_declared_longer_than_its_alignment`, `::g_to_c_refuses_a_placement_with_no_exon`;
+`malformed_exon_alignment_test::an_exon_alignment_of_matches_projects`, `::an_operation_with_no_count_is_one_base`,
+`::c_to_g_refuses_an_exon_alignment_with_a_letter_that_is_no_operation`,
+`::c_to_g_refuses_an_exon_alignment_with_a_soft_clip`,
+`::c_to_g_refuses_an_exon_alignment_with_an_operation_of_no_bases`,
+`::c_to_g_refuses_an_exon_alignment_that_ends_with_a_count`,
+`::c_to_g_refuses_an_exon_alignment_that_covers_fewer_genome_bases_than_the_span`,
+`::c_to_g_refuses_an_exon_alignment_that_covers_more_genome_bases_than_the_span`;
+`src/cigar.rs::tests::a_string_that_is_not_a_cigar_is_refused`, `::the_longest_alignment_a_position_counts_is_read`;
+`tests/test_typed_errors.py::test_an_exon_alignment_that_is_no_cigar_string_is_a_cigar_error`.
 
 </details>
 
