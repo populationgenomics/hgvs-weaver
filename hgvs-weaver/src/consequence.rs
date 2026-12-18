@@ -13,9 +13,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::str::FromStr;
 
-use crate::cigar::Cigar;
 use crate::coords::SequenceVariant;
 use crate::data::{CdsStart, IdentifierType, Strand};
 use crate::edits::{NaEdit, ResolvedEdit};
@@ -24,7 +22,7 @@ use crate::mapper::{has_intronic_offset, ReadAs};
 use crate::protein::{CodingChange, Reading};
 use crate::reference::Reference;
 use crate::structs::{
-    BaseOffsetInterval, BaseOffsetPosition, GenomicPos, TranscriptPos, TranscriptVariant, Variant,
+    BaseOffsetInterval, BaseOffsetPosition, GenomicPos, TranscriptVariant, Variant,
 };
 use crate::transcript_mapper::TranscriptMapper;
 use crate::VariantMapper;
@@ -155,10 +153,10 @@ refusals! {
     /// writes as many bases as it replaces, loses the stop and also changes a
     /// residue before it.
     AcrossStopCodon,
-    /// The change touches bases only one of the transcript record and the
-    /// genome holds, so it is not one change on both; or such bases lie
-    /// between it and an exon border, so it is beside the border on one
-    /// sequence and not on the other.
+    /// The change lies in an exon whose alignment to the genome has a gap,
+    /// or can be written into one: the exon holds bases that only one of the
+    /// transcript record and the genome has, so a base of it is not at one
+    /// distance from the exon's borders on both.
     AlignmentGap,
     /// The reference protein reads through a stop codon that is not a
     /// selenocysteine `TGA`, and the protein reading does not read the edited
@@ -204,8 +202,8 @@ impl fmt::Display for Refusal {
                  it, or loses the stop and changes a residue before it too"
             }
             Refusal::AlignmentGap => {
-                "touches bases only one of the transcript record and the genome holds, or has \
-                 such bases between it and an exon border"
+                "lies in an exon whose alignment to the genome has a gap, or can be written \
+                 into one"
             }
             Refusal::ReadThroughStop => {
                 "is on a coding sequence that reads through a stop codon other than a \
@@ -279,52 +277,29 @@ struct Exon {
     /// Its first and last base on the genome, counted along the transcript's
     /// strand so that the count rises from 5' to 3'.
     along: (i64, i64),
-    cigar: String,
+    /// Whether its alignment holds a base only one sequence has.
+    gapped: bool,
 }
 
 impl Exon {
-    /// Whether the exon's alignment holds a base only one sequence has.
-    fn is_gapped(&self) -> bool {
-        self.cigar.contains(['I', 'D'])
+    /// How far the exon's transcript indices lie from its bases along the
+    /// genome. Across a gap no one distance holds, and a change in such an
+    /// exon is refused.
+    fn offset(&self) -> Result<i64, Refusal> {
+        if self.gapped {
+            return Err(Refusal::AlignmentGap);
+        }
+        Ok(self.indices.0 - self.along.0)
     }
 
-    /// Whether `extent`, in transcript indices counted from the exon's first,
-    /// pairs with the genome base for base: no base of it, and no base beside
-    /// its junction, is one the genome lacks, and no base the transcript
-    /// lacks lies inside it or at its junction.
-    fn pairs_base_for_base(&self, extent: Extent) -> Result<bool, HgvsError> {
-        if !self.is_gapped() {
-            return Ok(true);
-        }
-        let mut at = 0i64;
-        for op in &Cigar::from_str(&self.cigar)?.ops {
-            let len = i64::from(op.len);
-            match op.op {
-                '=' | 'M' | 'X' => at += len,
-                'I' => {
-                    if extent.touches(at, at + len - 1) {
-                        return Ok(false);
-                    }
-                    at += len;
-                }
-                'D' => {
-                    let spans = match extent {
-                        Extent::Bases(lo, hi) => lo < at && hi >= at,
-                        Extent::Junction(after) => after == at - 1,
-                    };
-                    if spans {
-                        return Ok(false);
-                    }
-                }
-                other => {
-                    return Err(HgvsError::CigarError(format!(
-                        "exon cigar {} holds the op {other}, which an exon's alignment does not",
-                        self.cigar
-                    )))
-                }
-            }
-        }
-        Ok(true)
+    /// The transcript index of the exon's base at `along`.
+    fn index(&self, along: i64) -> Result<i64, Refusal> {
+        Ok(along + self.offset()?)
+    }
+
+    /// Where the exon's transcript index `n` lies along the genome.
+    fn along(&self, n: i64) -> Result<i64, Refusal> {
+        Ok(n - self.offset()?)
     }
 }
 
@@ -360,7 +335,7 @@ impl Layout {
                 let placed = Exon {
                     indices: (first as i64, end as i64),
                     along: if minus { (-hi, -lo) } else { (lo, hi) },
-                    cigar: exon.cigar.clone(),
+                    gapped: exon.cigar.contains(['I', 'D']),
                 };
                 first = end;
                 placed
@@ -419,41 +394,17 @@ struct Line<'m, 's, 'a> {
 }
 
 impl Line<'_, '_, '_> {
-    fn genomic(&self, along: i64) -> GenomicPos {
-        GenomicPos(if self.layout.minus { -along } else { along } as i32)
-    }
-
-    /// The transcript index of the base at `along` in `exon`; `None` for a
-    /// base the transcript lacks.
-    fn index(&self, exon: &Exon, along: i64) -> Option<i64> {
-        if !exon.is_gapped() {
-            return Some(exon.indices.0 + along - exon.along.0);
-        }
-        // A genome base at the edge of the alignment has no index either.
-        let footprint = self.am.g_to_n_footprint(self.genomic(along)).ok()?;
-        (footprint.range.0 != footprint.range.1).then_some(i64::from(footprint.range.0 .0))
-    }
-
-    /// Where the transcript index `n` of `exon` lies along the genome.
-    fn along_of(&self, exon: &Exon, n: i64) -> Result<i64, HgvsError> {
-        if !exon.is_gapped() {
-            return Ok(exon.along.0 + n - exon.indices.0);
-        }
-        Ok(self
-            .layout
-            .along(self.am.n_to_g_range(TranscriptPos(n as i32))?.0))
-    }
-
-    /// The base at `along`, in upper case; `None` where the line has none: a
-    /// base the transcript lacks inside an exon, or past an end of the genome.
-    fn base(&self, along: i64) -> Result<Option<u8>, HgvsError> {
+    /// The base at `along`, in upper case; `None` past an end of the genome.
+    fn base(&self, along: i64) -> Result<Option<u8>, Unstated> {
         if let Zone::Exon(exon) = self.layout.zone_of(along) {
+            let n = self.layout.exons[exon].index(along)?;
             return Ok(self
-                .index(&self.layout.exons[exon], along)
-                .and_then(|n| self.record.as_bytes().get(n as usize))
+                .record
+                .as_bytes()
+                .get(n as usize)
                 .map(u8::to_ascii_uppercase));
         }
-        let g = self.genomic(along).0;
+        let g = if self.layout.minus { -along } else { along };
         if g < 0 {
             return Ok(None);
         }
@@ -470,58 +421,29 @@ impl Line<'_, '_, '_> {
         ))
     }
 
-    /// Whether the bases at `along` and after it are neighbours on the line:
-    /// in an exon aligned with gaps, on the record too.
-    fn neighbours(&self, along: i64) -> bool {
-        let layout = self.layout;
-        match (layout.zone_of(along), layout.zone_of(along + 1)) {
-            (Zone::Exon(a), Zone::Exon(b)) if a == b => {
-                let exon = &layout.exons[a];
-                match (self.index(exon, along), self.index(exon, along + 1)) {
-                    (Some(n), Some(next)) => next == n + 1,
-                    _ => false,
-                }
-            }
-            (Zone::Exon(a), _) => {
-                let exon = &layout.exons[a];
-                self.index(exon, along) == Some(exon.indices.1 - 1)
-            }
-            (_, Zone::Exon(b)) => {
-                let exon = &layout.exons[b];
-                self.index(exon, along + 1) == Some(exon.indices.0)
-            }
-            _ => true,
-        }
-    }
-
-    /// The bases `first..=last`; `None` where they are not one unbroken run.
-    fn span(&self, first: i64, last: i64) -> Result<Option<Vec<u8>>, HgvsError> {
-        let mut bases = Vec::new();
-        for along in first..=last {
-            let Some(base) = self.base(along)? else {
-                return Ok(None);
-            };
-            if along < last && !self.neighbours(along) {
-                return Ok(None);
-            }
-            bases.push(base);
-        }
-        Ok(Some(bases))
+    /// The bases `first..=last`.
+    fn span(&self, first: i64, last: i64) -> Result<Vec<u8>, Unstated> {
+        (first..=last)
+            .map(|along| {
+                self.base(along)?.ok_or_else(|| {
+                    HgvsError::ValidationError("the change runs past an end of the genome".into())
+                        .into()
+                })
+            })
+            .collect()
     }
 
     /// Every position at which a deletion of `lo..=hi` could equally be
     /// written, 5'-most first.
-    fn deletions(&self, lo: i64, hi: i64) -> Result<Vec<Extent>, HgvsError> {
+    fn deletions(&self, lo: i64, hi: i64) -> Result<Vec<Extent>, Unstated> {
         let (mut left, mut right) = (0, 0);
-        while self.neighbours(lo - left - 1)
-            && self.base(lo - left - 1)?.is_some()
+        while self.base(lo - left - 1)?.is_some()
             && self.base(lo - left - 1)? == self.base(hi - left)?
         {
             left += 1;
             shift_within_bounds(left)?;
         }
-        while self.neighbours(hi + right)
-            && self.base(hi + right + 1)?.is_some()
+        while self.base(hi + right + 1)?.is_some()
             && self.base(hi + right + 1)? == self.base(lo + right)?
         {
             right += 1;
@@ -534,19 +456,15 @@ impl Line<'_, '_, '_> {
 
     /// Every position at which an insertion of `bases` after `after` could
     /// equally be written, 5'-most first.
-    fn insertions(&self, after: i64, bases: &[u8]) -> Result<Vec<Extent>, HgvsError> {
+    fn insertions(&self, after: i64, bases: &[u8]) -> Result<Vec<Extent>, Unstated> {
         let n = bases.len() as i64;
         let cyclic = |i: i64| bases[i.rem_euclid(n) as usize];
         let (mut left, mut right) = (0, 0);
-        while self.neighbours(after - left - 1)
-            && self.base(after - left)? == Some(cyclic(-left - 1))
-        {
+        while self.base(after - left)? == Some(cyclic(-left - 1)) {
             left += 1;
             shift_within_bounds(left)?;
         }
-        while self.neighbours(after + right + 1)
-            && self.base(after + right + 1)? == Some(cyclic(right))
-        {
+        while self.base(after + right + 1)? == Some(cyclic(right)) {
             right += 1;
             shift_within_bounds(right)?;
         }
@@ -607,9 +525,7 @@ impl Change {
             added.rotate_left(turns % n);
             Change::Added { at, added }
         } else if removed == added.len() as i64 {
-            let Some(reference) = line.span(first, last)? else {
-                return Err(Refusal::AlignmentGap.into());
-            };
+            let reference = line.span(first, last)?;
             let mut runs: Vec<Extent> = Vec::new();
             for (at, (was, is)) in (first..).zip(reference.iter().zip(&added)) {
                 if was == is {
@@ -640,27 +556,11 @@ impl Change {
         last: i64,
         written: &[u8],
     ) -> Result<Option<Self>, Unstated> {
-        // A base past a break in the line is not one the description writes
-        // back: the bases it is written over are the record's there.
         let (prefix, suffix) = written_back(
             (last - first + 1) as usize,
             written,
-            |i| {
-                let at = first + i as i64;
-                Ok(if i > 0 && !line.neighbours(at - 1) {
-                    None
-                } else {
-                    line.base(at)?
-                })
-            },
-            |i| {
-                let at = last - i as i64;
-                Ok(if i > 0 && !line.neighbours(at) {
-                    None
-                } else {
-                    line.base(at)?
-                })
-            },
+            |i| line.base(first + i as i64),
+            |i| line.base(last - i as i64),
         )?;
         Change::of(
             line,
@@ -680,15 +580,6 @@ impl Change {
         }
     }
 
-    /// The extents the change is read at inside an exon: its runs, or the
-    /// 3'-most position it could be written at.
-    fn read_at(&self) -> &[Extent] {
-        match self {
-            Change::Removed(at) | Change::Added { at, .. } => &at[at.len() - 1..],
-            other => other.extents(),
-        }
-    }
-
     /// Whether the change takes bases out, or puts another number in their
     /// place.
     fn removes(&self) -> bool {
@@ -705,12 +596,12 @@ impl Change {
 /// written over: at its start, then at its end among those that remain.
 /// `head(i)` and `tail(i)` are the reference's base `i` from its first and
 /// from its last, `None` where it has none to give back.
-fn written_back(
+fn written_back<E>(
     length: usize,
     written: &[u8],
-    head: impl Fn(usize) -> Result<Option<u8>, HgvsError>,
-    tail: impl Fn(usize) -> Result<Option<u8>, HgvsError>,
-) -> Result<(usize, usize), HgvsError> {
+    head: impl Fn(usize) -> Result<Option<u8>, E>,
+    tail: impl Fn(usize) -> Result<Option<u8>, E>,
+) -> Result<(usize, usize), E> {
     let most = length.min(written.len());
     let same = |was: Option<u8>, is: u8| was.is_some_and(|was| was.eq_ignore_ascii_case(&is));
     let mut prefix = 0;
@@ -973,7 +864,7 @@ impl VariantMapper<'_> {
         let (layout, edit) = (line.layout, &v.posedit().edit);
         let (start, end) = line.am.interval_to_n(pos)?;
         let (start, end) = (i64::from(start.0), i64::from(end.0));
-        let (Some(x), Some(last)) = (layout.exon_of(start), layout.exon_of(end - 1)) else {
+        let (Some(x), Some(_)) = (layout.exon_of(start), layout.exon_of(end - 1)) else {
             return Err(HgvsError::ValidationError(format!(
                 "{} has no bases at transcript indices {start}..{end}",
                 v.ac()
@@ -983,13 +874,7 @@ impl VariantMapper<'_> {
         if matches!(edit, NaEdit::Ins { .. }) && end - start != 2 {
             // A projection from the genome writes an insertion beside bases
             // the genome lacks over the whole run of them.
-            let exon = &layout.exons[x];
-            let over_a_gap = x == last
-                && !exon.pairs_base_for_base(Extent::Bases(
-                    start - exon.indices.0,
-                    end - 1 - exon.indices.0,
-                ))?;
-            return Err(if over_a_gap {
+            return Err(if layout.exons[x].gapped {
                 Refusal::AlignmentGap.into()
             } else {
                 HgvsError::ValidationError(format!(
@@ -1010,7 +895,7 @@ impl VariantMapper<'_> {
         let (prefix, suffix) = written_back(
             reference.len(),
             written,
-            |i| Ok(Some(reference[i])),
+            |i| Ok::<_, HgvsError>(Some(reference[i])),
             |i| Ok(Some(reference[reference.len() - 1 - i])),
         )?;
         // What is left once the bases written back are taken off, in
@@ -1044,19 +929,7 @@ impl VariantMapper<'_> {
                 .into());
             }
         };
-        let left = if removed == 0 {
-            Extent::Junction(from - 1 - exon.indices.0)
-        } else {
-            Extent::Bases(from - exon.indices.0, from + removed - 1 - exon.indices.0)
-        };
-        if !exon.pairs_base_for_base(left)? {
-            return Err(Refusal::AlignmentGap.into());
-        }
-        let first = if removed > 0 {
-            line.along_of(exon, from)?
-        } else {
-            line.along_of(exon, from - 1)? + 1
-        };
+        let first = exon.along(from)?;
         Change::of(line, first, removed, added.to_vec())
     }
 
@@ -1135,9 +1008,7 @@ impl VariantMapper<'_> {
             ))
             .into());
         }
-        let Some(reference) = line.span(first, last)? else {
-            return Err(Refusal::AlignmentGap.into());
-        };
+        let reference = line.span(first, last)?;
         if matches!(edit, NaEdit::Dup { .. }) {
             return Change::of(line, last + 1, 0, reference);
         }
@@ -1248,29 +1119,22 @@ impl VariantMapper<'_> {
         let (layout, transcript) = (line.layout, &line.am.transcript);
         let exon = &layout.exons[x];
         let (exon_first, exon_last) = (exon.indices.0, exon.indices.1 - 1);
-        let on_genome = change.read_at();
-        // A genome base the transcript lacks has no index on the record.
-        let index = |along: i64| line.index(exon, along).ok_or(Refusal::AlignmentGap);
         let everywhere = change
             .extents()
             .iter()
             .map(|extent| {
                 Ok(match extent {
-                    Extent::Bases(lo, hi) => Extent::Bases(index(*lo)?, index(*hi)?),
-                    Extent::Junction(after) => Extent::Junction(index(*after)?),
+                    Extent::Bases(lo, hi) => Extent::Bases(exon.index(*lo)?, exon.index(*hi)?),
+                    Extent::Junction(after) => Extent::Junction(exon.index(*after)?),
                 })
             })
             .collect::<Result<Vec<_>, Refusal>>()?;
-        let on_record = &everywhere[everywhere.len() - on_genome.len()..];
-        for extent in on_record {
-            let in_exon = match *extent {
-                Extent::Bases(lo, hi) => Extent::Bases(lo - exon_first, hi - exon_first),
-                Extent::Junction(after) => Extent::Junction(after - exon_first),
-            };
-            if !exon.pairs_base_for_base(in_exon)? {
-                return Err(Refusal::AlignmentGap.into());
-            }
-        }
+        // An insertion or deletion in a repeat is read at its 3'-most
+        // position.
+        let on_record = match change.shifts() {
+            true => &everywhere[everywhere.len() - 1..],
+            false => &everywhere[..],
+        };
         if change.removes() && on_record == [Extent::Bases(exon_first, exon_last)] {
             return Err(Refusal::WholeExon.into());
         }
@@ -1288,16 +1152,6 @@ impl VariantMapper<'_> {
             at_the_start(on_record, exon_first),
             at_the_end(on_record, exon_last),
         );
-        // A gap between the change and the exon's border puts it beside the
-        // border on one sequence and not on the other.
-        if exon.is_gapped()
-            && (
-                at_the_start(on_genome, exon.along.0),
-                at_the_end(on_genome, exon.along.1),
-            ) != (starts, ends)
-        {
-            return Err(Refusal::AlignmentGap.into());
-        }
         if (starts && layout.intron_before(x) <= SHORT_INTRON)
             || (ends && layout.intron_before(x + 1) <= SHORT_INTRON)
         {

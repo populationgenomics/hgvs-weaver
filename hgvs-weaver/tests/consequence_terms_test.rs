@@ -120,7 +120,8 @@ fn short_intron_genome() -> String {
 ///   `... GCC TAC GAG CAG TAA`. `NM_LI.1` starts exon 2 with three bases the
 ///   genome lacks, c.8 to c.10 (cigar `3I14=`), reading `ATG AAA CCC CTG ...`,
 ///   so c.11 is the fourth base of the exon and the first of its genomic
-///   span.
+///   span. `NM_MM.1` differs from the genome in one base of exon 2, c.16,
+///   with no gap (cigar `8=1X5=`).
 /// - `NM_E1.1` is the record with c.8 as an exon of one base. `NM_S.1` is it
 ///   on `NC_000097.1`, with an intron of thirteen bases and one of fourteen.
 /// - `NM_INT.1` is `NM_F.1` with a first codon at which translation does not
@@ -189,6 +190,8 @@ fn provider() -> Provider {
             Some((6, 35)),
             with_exon_2((13, 30), "3I14="),
         ))
+        .sequence("NM_MM.1", &format!("{}A{}", &RECORD[..21], &RECORD[22..]))
+        .transcript(on_plus("NM_MM.1", cds, with_exon_2((13, 27), "8=1X5=")))
         .sequence("NM_E1.1", RECORD)
         .transcript(on_plus(
             "NM_E1.1",
@@ -489,16 +492,12 @@ has_the_terms! {
     an_intron_of_a_transcript_whose_cds_has_no_stop_codon:
         "NM_NS3.1:c.7+1G>A" => ["splice_donor_variant"];
 
-    a_base_of_an_exon_that_carries_bases_the_genome_lacks:
-        "NM_GI.1:c.12C>T" => ["synonymous_variant"];
-    a_base_of_an_exon_that_lacks_bases_of_the_genome:
-        "NM_GD.1:c.12C>T" => ["synonymous_variant"];
-    a_base_of_an_exon_that_starts_with_bases_the_genome_lacks:
-        "NM_LI.1:c.17A>G" => ["missense_variant"];
-    a_base_before_bases_the_genome_lacks:
-        "NM_GI.1:c.14A>G" => ["missense_variant"];
-    the_same_change_written_as_a_delins_that_writes_such_a_base_back:
-        "NM_GI.1:c.14_15delinsGC" => ["missense_variant"];
+    a_base_of_another_exon_than_the_one_aligned_with_a_gap:
+        "NM_GI.1:c.5A>G" => ["missense_variant", "splice_region_variant"];
+    a_base_the_record_and_the_genome_differ_in_is_read_on_the_record:
+        "NM_MM.1:c.16A>C" => ["missense_variant"];
+    an_intron_base_beside_an_exon_aligned_with_a_gap:
+        "NM_GI.1:c.8-1G>A" => ["splice_acceptor_variant"];
 }
 
 is_refused! {
@@ -632,6 +631,14 @@ is_refused! {
         "NM_F.1:c.23_25delinsTTC" => AcrossStopCodon;
     a_base_the_genome_lacks:
         "NM_GI.1:c.15C>G" => AlignmentGap;
+    a_base_of_an_exon_that_carries_bases_the_genome_lacks:
+        "NM_GI.1:c.12C>T" => AlignmentGap;
+    a_base_of_an_exon_that_lacks_bases_of_the_genome:
+        "NM_GD.1:c.12C>T" => AlignmentGap;
+    a_base_of_an_exon_that_starts_with_bases_the_genome_lacks:
+        "NM_LI.1:c.17A>G" => AlignmentGap;
+    a_deletion_in_an_intron_that_could_be_written_into_an_exon_aligned_with_a_gap:
+        "NM_GI.1:c.24+1del" => AlignmentGap;
     a_deletion_either_side_of_bases_the_transcript_lacks:
         "NM_GD.1:c.14_15del" => AlignmentGap;
     an_insertion_written_over_bases_the_genome_lacks:
@@ -990,29 +997,11 @@ impl Gene {
 }
 
 /// The transcript indices of SHANK3's record that the genome lacks.
-fn shank3_bases_the_genome_lacks() -> std::ops::Range<i32> {
-    let text = std::fs::read_to_string(REAL).expect("fixture");
-    let fixture: serde_json::Value = serde_json::from_str(&text).expect("fixture JSON");
-    let lacks = &fixture["discrepancies"][SHANK3]["transcript_only"];
-    assert_eq!(
-        lacks.as_array().map(Vec::len),
-        Some(1),
-        "one run of bases the genome lacks"
-    );
-    let index = |v: &serde_json::Value| v.as_i64().expect("an index") as i32;
-    let start = index(&lacks[0]["transcript_index_start"]);
-    start..start + index(&lacks[0]["length"])
-}
-
 /// Every substitution over the coding sequence of `gene`, against the codon
 /// table above and the gene's exon table: how many are answered, how many
-/// refused, and each that differs. One at a base of `genome_lacks` is refused
-/// as an alignment gap, and so is one at the three bases before those: the
-/// genome's exon ends there, and the record's some bases later.
-fn coding_substitutions(
-    gene: &Gene,
-    genome_lacks: std::ops::Range<i32>,
-) -> (usize, usize, Vec<String>) {
+/// refused, and each that differs. One in an exon whose alignment has a gap
+/// is refused as an alignment gap.
+fn coding_substitutions(gene: &Gene) -> (usize, usize, Vec<String>) {
     let hdp = gene.provider();
     let mapper = VariantMapper::new(&hdp);
     let cds = &gene.record[gene.cds.0 as usize..=gene.cds.1 as usize];
@@ -1023,6 +1012,11 @@ fn coding_substitutions(
             (i > 0 && (start..start + 3).contains(&n)) || (i < last && (end - 3..end).contains(&n))
         })
     };
+    let in_a_gapped_exon = |n: i32| {
+        gene.exons.iter().any(|e| {
+            e.cigar.contains(['I', 'D']) && (e.transcript_start.0..e.transcript_end.0).contains(&n)
+        })
+    };
     let mut failures = Vec::new();
     let (mut answered, mut refused) = (0, 0);
     for (at, was) in cds.char_indices() {
@@ -1030,7 +1024,7 @@ fn coding_substitutions(
         for alt in "ACGT".chars().filter(|&alt| alt != was) {
             let description = format!("{}:c.{}{was}>{alt}", gene.accession, at + 1);
             let actual = answer(&mapper, &description);
-            let expected = if (genome_lacks.start - 3..genome_lacks.end).contains(&n) {
+            let expected = if in_a_gapped_exon(n) {
                 refused += 1;
                 "AlignmentGap".to_string()
             } else {
@@ -1048,18 +1042,16 @@ fn coding_substitutions(
 #[test]
 fn every_coding_substitution_of_shank3_has_its_codons_term() {
     let gene = Gene::read(REAL, SHANK3);
-    let (answered, refused, failures) =
-        coding_substitutions(&gene, shank3_bases_the_genome_lacks());
-    assert_eq!((answered, refused), (3 * (5421 - 42), 3 * 42));
+    let (answered, refused, failures) = coding_substitutions(&gene);
+    assert_eq!((answered, refused), (3 * (5421 - 756), 3 * 756));
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 
 #[test]
 fn every_coding_substitution_of_shank3_turned_to_the_minus_strand_has_its_codons_term() {
     let gene = Gene::read(REAL, SHANK3).turned(SHANK3_TURNED, "NC_000096.1");
-    let (answered, refused, failures) =
-        coding_substitutions(&gene, shank3_bases_the_genome_lacks());
-    assert_eq!((answered, refused), (3 * (5421 - 42), 3 * 42));
+    let (answered, refused, failures) = coding_substitutions(&gene);
+    assert_eq!((answered, refused), (3 * (5421 - 756), 3 * 756));
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 
@@ -1067,7 +1059,7 @@ fn every_coding_substitution_of_shank3_turned_to_the_minus_strand_has_its_codons
 fn every_coding_substitution_of_hbb_on_the_minus_strand_has_its_codons_term() {
     let gene = Gene::read(REAL_MINUS, HBB);
     assert_eq!(gene.strand, Strand::Minus);
-    let (answered, refused, failures) = coding_substitutions(&gene, 0..0);
+    let (answered, refused, failures) = coding_substitutions(&gene);
     assert_eq!((answered, refused), (3 * 444, 0));
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
