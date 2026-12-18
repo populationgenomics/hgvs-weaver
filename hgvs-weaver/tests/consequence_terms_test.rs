@@ -723,6 +723,40 @@ is_refused! {
         "NM_F.1:c.[14A>G;15T>C]" => CisAllele;
 }
 
+/// The names a store may give the human mitochondrial genome. By the
+/// standard code `c.9G>A`, `TGG` to `TGA`, would be `stop_gained`; the
+/// mitochondrion reads `TGA` as tryptophan.
+#[test]
+fn a_transcript_on_the_mitochondrial_genome_is_refused_under_each_of_its_names() {
+    for genome in [
+        "MT",
+        "chrM",
+        "chrMT",
+        "M",
+        "NC_012920",
+        "NC_012920.1",
+        "NC_001807.4",
+    ] {
+        let hdp = Provider::new()
+            .sequence(genome, "ATGAAATGGAGCATATAACCG")
+            .sequence("NM_MTG.1", "ATGAAATGGAGCATATAACCG")
+            .transcript(single_exon_transcript(
+                "NM_MTG.1",
+                genome,
+                0,
+                Strand::Plus,
+                0,
+                17,
+                21,
+            ));
+        assert_eq!(
+            answer(&VariantMapper::new(&hdp), "NM_MTG.1:c.9G>A"),
+            "MitochondrialTranscript",
+            "placed on {genome}"
+        );
+    }
+}
+
 #[test]
 fn a_transcript_placed_on_no_genome_is_unplaced() {
     let result = terms("NM_U.1:c.14A>G");

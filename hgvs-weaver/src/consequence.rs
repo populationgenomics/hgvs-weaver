@@ -104,10 +104,12 @@ impl fmt::Display for ConsequenceTerm {
 /// thirteen bases or fewer for an artefact of the placement.
 const SHORT_INTRON: i64 = 13;
 
-/// The human mitochondrial genome's RefSeq records, without their versions:
-/// the revised Cambridge sequence of GRCh38 and GRCh37, and the sequence
-/// hg19 carries.
-const MITOCHONDRIAL_GENOMES: [&str; 2] = ["NC_012920", "NC_001807"];
+/// The names a store gives the human mitochondrial genome, without a
+/// version: the chromosome's, and its RefSeq records, the revised Cambridge
+/// sequence of GRCh38 and GRCh37 and the sequence hg19 carries. The
+/// transcript model does not state a genetic code, so the name is all that
+/// tells such a transcript apart.
+const MITOCHONDRIAL_GENOMES: [&str; 6] = ["MT", "chrM", "chrMT", "M", "NC_012920", "NC_001807"];
 
 /// The most bases a change is shifted through, or copied, to find where it
 /// could equally be written.
@@ -175,8 +177,9 @@ refusals! {
     /// The terms depend on where the coding sequence ends, and the last codon
     /// the transcript model declares is not a stop codon.
     NoStopCodon,
-    /// The transcript is placed on the mitochondrial genome, whose genetic
-    /// code the protein reading does not use.
+    /// The transcript is placed on a sequence named as the human
+    /// mitochondrial genome is, whose genetic code the protein reading does
+    /// not use.
     MitochondrialTranscript,
     /// The change lies more than 5,000 bases from the transcript.
     BeyondFlank,

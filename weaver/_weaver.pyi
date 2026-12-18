@@ -102,9 +102,9 @@ class ConsequenceRefusal:
     coding sequence reads through a stop codon other than a selenocysteine TGA. OpenCds: its terms depend on a
     start or stop codon the coding sequence does not carry. NoStopCodon: its terms depend on where the coding
     sequence ends, and it is not declared to end at a stop codon. MitochondrialTranscript: its transcript is placed
-    on the mitochondrial genome, whose genetic code the protein reading does not use. BeyondFlank: it lies more
-    than 5,000 bases from the transcript. CisAllele: the description is a cis allele, whose members are read one at
-    a time.
+    on a sequence named as the human mitochondrial genome is, whose genetic code the protein reading does not use.
+    BeyondFlank: it lies more than 5,000 bases from the transcript. CisAllele: the description is a cis allele,
+    whose members are read one at a time.
     """
     def __hash__(self) -> int: ...
     def __eq__(self, value: object, /) -> bool: ...

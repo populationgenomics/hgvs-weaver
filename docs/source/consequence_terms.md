@@ -189,9 +189,11 @@ terms depend on something it does not know, or would take rules too intricate to
   codon: a coding change, a position numbered from the missing codon, a change after a coding sequence whose end is not
   known. A change in an intron, in the UTR at the other end, or in a flank is answered.
 - **A mitochondrial transcript.** The protein reading uses the standard genetic code, and a transcript on the
-  mitochondrial genome is translated by another. Every change on a transcript placed on `NC_012920` or `NC_001807`, the
-  RefSeq records of the human mitochondrial genome, is refused. A RefSeq store holds no such transcript; an Ensembl
-  store holds thirteen coding ones.
+  mitochondrial genome is translated by another. The transcript model does not state a genetic code, so such a
+  transcript is known by the name of the sequence it is placed on: `MT`, `chrM`, `chrMT`, `M`, or `NC_012920` or
+  `NC_001807`, the RefSeq records of the human mitochondrial genome, with or without a version. Every change on it is
+  refused. A transcript of an organelle under another name is read with the standard code, as `c_to_p` reads it. A
+  RefSeq store holds no such transcript; an Ensembl store holds thirteen coding ones.
 - **Beyond the flank.** A change more than 5,000 bases from the transcript has no term on it.
 - **A cis allele.** Its members are read one at a time; what they do together is not a set of terms.
 

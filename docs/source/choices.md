@@ -3407,7 +3407,8 @@ read on the record.
 
 On a coding sequence that reads through a `TAG` or `TAA`, the protein reading takes that codon for a stop in the edited
 sequence. A transcript placed on the mitochondrial genome is translated by another genetic code than the one the protein
-reading uses; the genome is recognised by its RefSeq accession, `NC_012920` or `NC_001807`.
+reading uses; the genome is recognised by its name, `MT`, `chrM`, `chrMT` or `M`, or its RefSeq accession, `NC_012920`
+or `NC_001807`.
 
 On a coding sequence that is open at one end, or declared to end at a codon that is not a stop, a change in an intron,
 in the UTR at the other end or in a flank has its terms; a coding change, a position numbered from the missing codon,
