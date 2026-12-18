@@ -421,16 +421,11 @@ impl Line<'_, '_, '_> {
         ))
     }
 
-    /// The bases `first..=last`.
-    fn span(&self, first: i64, last: i64) -> Result<Vec<u8>, Unstated> {
-        (first..=last)
-            .map(|along| {
-                self.base(along)?.ok_or_else(|| {
-                    HgvsError::ValidationError("the change runs past an end of the genome".into())
-                        .into()
-                })
-            })
-            .collect()
+    /// The base at `along`, which the line has to have.
+    fn held(&self, along: i64) -> Result<u8, Unstated> {
+        self.base(along)?.ok_or_else(|| {
+            HgvsError::ValidationError("the change runs past an end of the genome".into()).into()
+        })
     }
 
     /// Every position at which a deletion of `lo..=hi` could equally be
@@ -509,7 +504,6 @@ impl Change {
         removed: i64,
         mut added: Vec<u8>,
     ) -> Result<Option<Self>, Unstated> {
-        added.make_ascii_uppercase();
         let last = first + removed - 1;
         Ok(Some(if added.is_empty() {
             if removed == 0 {
@@ -525,10 +519,9 @@ impl Change {
             added.rotate_left(turns % n);
             Change::Added { at, added }
         } else if removed == added.len() as i64 {
-            let reference = line.span(first, last)?;
             let mut runs: Vec<Extent> = Vec::new();
-            for (at, (was, is)) in (first..).zip(reference.iter().zip(&added)) {
-                if was == is {
+            for (at, is) in (first..).zip(&added) {
+                if line.held(at)? == *is {
                     continue;
                 }
                 match runs.last_mut() {
@@ -546,28 +539,6 @@ impl Change {
                 added,
             }
         }))
-    }
-
-    /// The change of a description that writes `written` over the line's
-    /// bases `first..=last`, read from either end no further than it writes.
-    fn written_over(
-        line: &Line,
-        first: i64,
-        last: i64,
-        written: &[u8],
-    ) -> Result<Option<Self>, Unstated> {
-        let (prefix, suffix) = written_back(
-            (last - first + 1) as usize,
-            written,
-            |i| line.base(first + i as i64),
-            |i| line.base(last - i as i64),
-        )?;
-        Change::of(
-            line,
-            first + prefix as i64,
-            last - first + 1 - (prefix + suffix) as i64,
-            written[prefix..written.len() - suffix].to_vec(),
-        )
     }
 
     /// Every extent the change has: its runs, or each position it could be
@@ -592,27 +563,71 @@ impl Change {
     }
 }
 
-/// How many bases `written` gives back of the `length` reference bases it is
-/// written over: at its start, then at its end among those that remain.
-/// `head(i)` and `tail(i)` are the reference's base `i` from its first and
-/// from its last, `None` where it has none to give back.
-fn written_back<E>(
+/// What `edit` changes of the `length` bases it is written over, of which
+/// `base(i)` is the `i`-th: how many bases in the change starts, how many
+/// bases it removes, and the bases it adds, in upper case. The bases a delins
+/// or an inversion writes back, at its start and then at its end among those
+/// that remain, are no part of the change; a duplication adds its copy after
+/// the bases it copies.
+fn differing(
+    edit: &NaEdit,
     length: usize,
-    written: &[u8],
-    head: impl Fn(usize) -> Result<Option<u8>, E>,
-    tail: impl Fn(usize) -> Result<Option<u8>, E>,
-) -> Result<(usize, usize), E> {
+    base: impl Fn(usize) -> Result<u8, Unstated>,
+    described: &dyn Fn() -> String,
+) -> Result<(usize, usize, Vec<u8>), Unstated> {
+    let unread = |why: &str| {
+        Unstated::Error(HgvsError::UnsupportedOperation(format!(
+            "{} {why}, so it has no consequence terms",
+            described()
+        )))
+    };
+    let every_base = || {
+        if length > MAX_SHIFT {
+            return Err(unread(&format!(
+                "copies or turns more than {MAX_SHIFT} bases"
+            )));
+        }
+        (0..length).map(&base).collect::<Result<Vec<u8>, _>>()
+    };
+    let written = match edit {
+        NaEdit::Del { .. } => return Ok((0, length, Vec::new())),
+        NaEdit::Ins {
+            alt: Some(added), ..
+        } if length == 2 => return Ok((1, 0, added.to_ascii_uppercase().into_bytes())),
+        NaEdit::Ins { .. } => {
+            return Err(HgvsError::ValidationError(format!(
+                "{} inserts between two bases that are not neighbours",
+                described()
+            ))
+            .into())
+        }
+        NaEdit::Dup { .. } => return Ok((length, 0, every_base()?)),
+        NaEdit::Inv { .. } => every_base()?
+            .iter()
+            .rev()
+            .map(|base| crate::utils::complement_dna_char(*base as char) as u8)
+            .collect(),
+        NaEdit::RefAlt {
+            alt: Some(written), ..
+        } => written.to_ascii_uppercase().into_bytes(),
+        _ => return Err(unread("is not an edit of written bases")),
+    };
     let most = length.min(written.len());
-    let same = |was: Option<u8>, is: u8| was.is_some_and(|was| was.eq_ignore_ascii_case(&is));
     let mut prefix = 0;
-    while prefix < most && same(head(prefix)?, written[prefix]) {
+    while prefix < most && base(prefix)? == written[prefix] {
         prefix += 1;
     }
     let mut suffix = 0;
-    while prefix + suffix < most && same(tail(suffix)?, written[written.len() - 1 - suffix]) {
+    while prefix + suffix < most
+        && base(length - 1 - suffix)? == written[written.len() - 1 - suffix]
+    {
         suffix += 1;
     }
-    Ok((prefix, suffix))
+    Ok((
+        prefix,
+        length - prefix - suffix,
+        written[prefix..written.len() - suffix].to_vec(),
+    ))
 }
 
 /// The terms for what a coding change does to the protein, from the core's
@@ -845,7 +860,7 @@ impl VariantMapper<'_> {
         let change = if has_intronic_offset(pos) {
             Self::change_off_the_record(&line, pos, edit, &described)
         } else {
-            self.change_on_the_record(v, &line, pos, &described)
+            Self::change_on_the_record(&line, pos, edit, &described)
         }
         .map_err(unstated)?
         .ok_or_else(|| unread("changes no base"))?;
@@ -854,55 +869,34 @@ impl VariantMapper<'_> {
 
     /// The change of a description written on the transcript record's own
     /// bases.
-    fn change_on_the_record<V: TranscriptVariant>(
-        &self,
-        v: &V,
+    fn change_on_the_record(
         line: &Line,
         pos: &BaseOffsetInterval,
+        edit: &NaEdit,
         described: &dyn Fn() -> String,
     ) -> Result<Option<Change>, Unstated> {
-        let (layout, edit) = (line.layout, &v.posedit().edit);
+        let (layout, record) = (line.layout, line.record.as_bytes());
         let (start, end) = line.am.interval_to_n(pos)?;
         let (start, end) = (i64::from(start.0), i64::from(end.0));
         let (Some(x), Some(_)) = (layout.exon_of(start), layout.exon_of(end - 1)) else {
             return Err(HgvsError::ValidationError(format!(
                 "{} has no bases at transcript indices {start}..{end}",
-                v.ac()
+                described()
             ))
             .into());
         };
-        if matches!(edit, NaEdit::Ins { .. }) && end - start != 2 {
-            // A projection from the genome writes an insertion beside bases
-            // the genome lacks over the whole run of them.
-            return Err(if layout.exons[x].gapped {
-                Refusal::AlignmentGap.into()
-            } else {
-                HgvsError::ValidationError(format!(
-                    "{} inserts between two bases that are not neighbours",
-                    described()
-                ))
-                .into()
-            });
+        // A projection from the genome writes an insertion beside bases the
+        // genome lacks over the whole run of them.
+        if matches!(edit, NaEdit::Ins { .. }) && end - start != 2 && layout.exons[x].gapped {
+            return Err(Refusal::AlignmentGap.into());
         }
-        let resolved = edit.resolve(
-            &self
-                .refs
-                .reference(v.ac(), IdentifierType::TranscriptAccession),
-            start as usize,
-            end as usize,
+        let (offset, removed, added) = differing(
+            edit,
+            (end - start) as usize,
+            |i| Ok(record[start as usize + i].to_ascii_uppercase()),
+            described,
         )?;
-        let (reference, written) = (resolved.ref_.as_bytes(), resolved.alt.as_bytes());
-        let (prefix, suffix) = written_back(
-            reference.len(),
-            written,
-            |i| Ok::<_, HgvsError>(Some(reference[i])),
-            |i| Ok(Some(reference[reference.len() - 1 - i])),
-        )?;
-        // What is left once the bases written back are taken off, in
-        // transcript indices: `removed` bases from `from` on.
-        let from = (resolved.start + prefix) as i64;
-        let removed = (reference.len() - prefix - suffix) as i64;
-        let added = &written[prefix..written.len() - suffix];
+        let (from, removed) = (start + offset as i64, removed as i64);
         if removed == 0 && added.is_empty() {
             return Ok(None);
         }
@@ -929,12 +923,11 @@ impl VariantMapper<'_> {
                 .into());
             }
         };
-        let first = exon.along(from)?;
-        Change::of(line, first, removed, added.to_vec())
+        Change::of(line, exon.along(from)?, removed, added)
     }
 
     /// The change of a description written with an intronic offset at either
-    /// end.
+    /// end, on the line's bases.
     fn change_off_the_record(
         line: &Line,
         pos: &BaseOffsetInterval,
@@ -957,67 +950,13 @@ impl VariantMapper<'_> {
             ))
             .into());
         }
-        if let NaEdit::Ins { alt, .. } = edit {
-            if last != first + 1 {
-                return Err(HgvsError::ValidationError(format!(
-                    "{} inserts between two bases that are not neighbours on the genome",
-                    described()
-                ))
-                .into());
-            }
-            let added = alt.as_deref().unwrap_or_default().as_bytes();
-            return Change::of(line, last, 0, added.to_vec());
-        }
-        Self::change_on_the_line(line, first, last, edit, described)
-    }
-
-    /// The change of a deletion, duplication, inversion or delins written
-    /// over the line's bases `first..=last`.
-    fn change_on_the_line(
-        line: &Line,
-        first: i64,
-        last: i64,
-        edit: &NaEdit,
-        described: &dyn Fn() -> String,
-    ) -> Result<Option<Change>, Unstated> {
-        let length = last - first + 1;
-        match edit {
-            NaEdit::Del { .. } => return Change::of(line, first, length, Vec::new()),
-            NaEdit::RefAlt {
-                alt: Some(written), ..
-            } => return Change::written_over(line, first, last, written.as_bytes()),
-            // A copy of bases on both sides of an exon border can be written
-            // in at the border, wherever its range is shifted to.
-            NaEdit::Dup { .. } if line.layout.zone(Extent::Bases(first, last)).is_none() => {
-                return Err(Refusal::AcrossExonBorder.into())
-            }
-            NaEdit::Dup { .. } | NaEdit::Inv { .. } => {}
-            other => {
-                return Err(HgvsError::UnsupportedOperation(format!(
-                    "{} has an edit, {other:?}, with no consequence terms",
-                    described()
-                ))
-                .into())
-            }
-        }
-        if length as usize > MAX_SHIFT {
-            return Err(HgvsError::UnsupportedOperation(format!(
-                "{} copies or turns more than {MAX_SHIFT} bases, too many to read for its \
-                 consequence terms",
-                described()
-            ))
-            .into());
-        }
-        let reference = line.span(first, last)?;
-        if matches!(edit, NaEdit::Dup { .. }) {
-            return Change::of(line, last + 1, 0, reference);
-        }
-        let turned: Vec<u8> = reference
-            .iter()
-            .rev()
-            .map(|base| crate::utils::complement_dna_char(*base as char) as u8)
-            .collect();
-        Change::written_over(line, first, last, &turned)
+        let (offset, removed, added) = differing(
+            edit,
+            (last - first + 1) as usize,
+            |i| line.held(first + i as i64),
+            described,
+        )?;
+        Change::of(line, first + offset as i64, removed as i64, added)
     }
 
     /// The terms of `change`, by the zone it lies in.
