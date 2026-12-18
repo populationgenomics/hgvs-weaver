@@ -1518,9 +1518,9 @@ fn base_strings(longest: usize) -> Vec<String> {
 }
 
 /// The terms about the protein that agree in kind with `p`, the `p.`
-/// description of a change that removes `removed` bases and adds `added`;
-/// `None` for `p.?`, which says nothing of the protein.
-fn protein_terms_in_kind(p: &str, removed: usize, added: usize) -> Option<Vec<&'static str>> {
+/// description of a change that removes `removed` bases and adds `added`:
+/// none for `p.?`, which says nothing of the protein.
+fn protein_terms_in_kind(p: &str, removed: usize, added: usize) -> Vec<&'static str> {
     let in_frame = removed.abs_diff(added).is_multiple_of(3);
     let kind = match (removed, added) {
         _ if removed == added => "missense_variant",
@@ -1529,12 +1529,10 @@ fn protein_terms_in_kind(p: &str, removed: usize, added: usize) -> Option<Vec<&'
         (_, 0) => "inframe_deletion",
         _ => "protein_altering_variant",
     };
-    Some(if p == "p.?" {
-        return None;
+    if p == "p.?" || p == "p.(=)" {
+        vec![]
     } else if p.contains("Met1?") {
         vec!["start_lost"]
-    } else if p == "p.(=)" {
-        vec![]
     } else if p.contains("ext") {
         vec!["stop_lost"]
     } else if p.contains('=') && p.contains("Ter") {
@@ -1551,7 +1549,7 @@ fn protein_terms_in_kind(p: &str, removed: usize, added: usize) -> Option<Vec<&'
         vec!["a frameshift that the p. description does not write as one"]
     } else {
         vec![kind]
-    })
+    }
 }
 
 /// Whenever a change has terms, they agree in kind with its `p.` description:
@@ -1601,9 +1599,7 @@ fn the_terms_of_a_change_agree_in_kind_with_its_protein_consequence() {
             }
         };
         let p = p.rsplit(':').next().expect("a description");
-        let Some(expected) = protein_terms_in_kind(p, removed, added) else {
-            return;
-        };
+        let expected = protein_terms_in_kind(p, removed, added);
         let about_the_protein: Vec<String> = terms
             .iter()
             .map(ToString::to_string)

@@ -6,6 +6,7 @@ import ast
 import inspect
 import pathlib
 import pickle
+import types
 import typing
 
 import pytest
@@ -154,3 +155,70 @@ def test_the_stub_declares_the_parameters_consequence_terms_takes() -> None:
     assert [arg.arg for arg in declared.args.args] == list(
         inspect.signature(weaver.VariantMapper.consequence_terms).parameters,
     )
+
+
+def _spelled(value: object) -> str:
+    """The type of `value` as a stub writes it: its class, and for a list the one class of its members."""
+    if isinstance(value, list):
+        (member,) = {_spelled(item) for item in value}
+        return f"list[{member}]"
+    return type(value).__name__
+
+
+def _written(annotation: ast.expr | None) -> str:
+    """An annotation as the stub writes it."""
+    assert annotation is not None, "the stub declares no annotation there"
+    return ast.unparse(annotation)
+
+
+def test_spelled_writes_a_list_with_the_class_of_its_members() -> None:
+    assert _spelled(["a", "b"]) == "list[str]"
+
+
+def test_spelled_writes_a_value_as_its_class() -> None:
+    assert _spelled(weaver.ConsequenceRefusal.CisAllele) == "ConsequenceRefusal"
+
+
+def _refused(mapper: weaver.VariantMapper) -> weaver.NoConsequenceTermsError:
+    """The error of a refused change."""
+    with pytest.raises(weaver.NoConsequenceTermsError) as raised:
+        mapper.consequence_terms(weaver.parse("NM_T.1:c.5_5+1insT"))
+    return raised.value
+
+
+def test_the_stub_declares_the_properties_a_refused_change_has() -> None:
+    declared = {
+        node.name
+        for node in _declared_class("NoConsequenceTermsError").body
+        if isinstance(node, ast.FunctionDef) and [ast.unparse(d) for d in node.decorator_list] == ["property"]
+    }
+
+    assert declared == {
+        name
+        for name, member in vars(weaver.NoConsequenceTermsError).items()
+        if isinstance(member, types.GetSetDescriptorType)
+    }
+
+
+def test_the_stub_declares_the_type_of_a_refused_changes_description(mapper: weaver.VariantMapper) -> None:
+    declared = _declared_method("NoConsequenceTermsError", "description")
+
+    assert _written(declared.returns) == _spelled(_refused(mapper).description)
+
+
+def test_the_stub_declares_the_type_of_a_refused_changes_refusal(mapper: weaver.VariantMapper) -> None:
+    declared = _declared_method("NoConsequenceTermsError", "refusal")
+
+    assert _written(declared.returns) == _spelled(_refused(mapper).refusal)
+
+
+def test_the_stub_declares_the_type_consequence_terms_returns(mapper: weaver.VariantMapper) -> None:
+    declared = _declared_method("VariantMapper", "consequence_terms")
+
+    assert _written(declared.returns) == _spelled(mapper.consequence_terms(weaver.parse("NM_T.1:c.4A>T")))
+
+
+def test_the_stub_declares_the_type_consequence_terms_takes() -> None:
+    declared = _declared_method("VariantMapper", "consequence_terms")
+
+    assert _written(declared.args.args[1].annotation) == _spelled(weaver.parse("NM_T.1:c.4A>T"))
