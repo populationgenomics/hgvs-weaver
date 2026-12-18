@@ -237,12 +237,13 @@ has no column either and is named in those entries.
 | [A prediction is bracketed as HGVS writes it](#a-prediction-is-bracketed-as-hgvs-writes-it)                                                                                             |                   🟡 agrees; **differs** in equivalence                    |      🟡 differs      |                 –                  |          –          |
 | [Frameshift length counts to the first new stop](#frameshift-length-counts-to-the-first-new-stop)                                                                                       |                                 🟢 agrees                                  |          –           |                 –                  |          –          |
 | [Protein alleles come from the coding change](#protein-alleles-come-from-the-coding-change)                                                                                             |                      🟢 agrees; silent on derivation                       |          –           |                 –                  |          –          |
-| [A term's place is read where the change is written, its protein term from the codons](#a-terms-place-is-read-where-the-change-is-written-its-protein-term-from-the-codons)             |                🟢 agrees; silent on where an insertion lies                |          –           |                 –                  |          –          |
+| [Terms are read from the change, at its 3'-most position in an exon](#terms-are-read-from-the-change-at-its-3-most-position-in-an-exon)                                                 |                    🟢 agrees; silent on which position                     |          –           |                 –                  |          –          |
 | [An insertion lies in a splice window when both bases beside it do](#an-insertion-lies-in-a-splice-window-when-both-bases-beside-it-do)                                                 |                      🟢 agrees; silent on insertions                       |          –           |                 –                  |          –          |
 | [A change to the start codon is start_lost alone](#a-change-to-the-start-codon-is-start_lost-alone)                                                                                     |                 🟢 agrees; silent on other terms beside it                 |          –           |                 –                  |          –          |
 | [An insertion or deletion is named in frame by the bases it adds or removes](#an-insertion-or-deletion-is-named-in-frame-by-the-bases-it-adds-or-removes)                               |                                 🟢 agrees                                  |          –           |                 –                  |          –          |
 | [An insertion or deletion that makes a stop is also stop_gained](#an-insertion-or-deletion-that-makes-a-stop-is-also-stop_gained)                                                       |                                 🟢 agrees                                  |          –           |                 –                  |          –          |
 | [A change that loses the stop and changes no residue before it is stop_lost alone](#a-change-that-loses-the-stop-and-changes-no-residue-before-it-is-stop_lost-alone)                   |                                 🟢 agrees                                  |          –           |                 –                  |          –          |
+| [An intron of thirteen bases or fewer has no splice terms](#an-intron-of-thirteen-bases-or-fewer-has-no-splice-terms)                                                                   |                                     –                                      |          –           |                 –                  |          –          |
 | [Consequence terms are refused where they depend on what weaver does not know](#consequence-terms-are-refused-where-they-depend-on-what-weaver-does-not-know)                           |                                     –                                      |          –           |                 –                  |          –          |
 | [A written base the reference lacks is an error](#a-written-base-the-reference-lacks-is-an-error)                                                                                       |                                 🟢 agrees                                  | 🟡 differs intronic  |        🟡 differs intronic         |          –          |
 | [A position past the end of its sequence is an error](#a-position-past-the-end-of-its-sequence-is-an-error)                                                                             |                                 🟢 agrees                                  |          –           |                 –                  |          –          |
@@ -3116,65 +3117,90 @@ compared here is Ensembl VEP, release 116, as its public REST server answered ov
 `ATG AAA CTG GCC TAT CGC GAG CAG TAA` (c.1 to c.27) and a 3'UTR of ten, in three exons, c.-6 to c.7, c.8 to c.21 and
 c.22 to c.\*10, with introns of forty bases.
 
-### A term's place is read where the change is written, its protein term from the codons
+### Terms are read from the change, at its 3'-most position in an exon
 
-> **Where a change lies on its transcript, in an exon, an intron or a UTR, or beside an exon border, is read from the
-> positions the description writes. What it does to the protein is read from the codons of the edited transcript, as
-> `c_to_p` reads it. A duplication lies at the junction after its last base, and a delins at the bases it changes.**
+> **The terms of a change do not depend on how it is spelled. The change is the bases that differ between the reference
+> and the edited sequence, once the bases a delins writes back are taken off. An insertion or deletion in a repeat is
+> read at its 3'-most position inside its exon; in an intron or a flank it has terms only when every position gives the
+> same ones; and where it can be written on either side of an exon border it has none. What the change does to the
+> protein is read from the codons of the edited transcript, as `c_to_p` reads it.**
 
-A term such as `splice_donor_5th_base_variant` is a statement about a position, and the position a description writes is
-the one its author meant; moving the change to another spelling first is what `normalize` is for
-([only normalise rewrites a description](#only-normalise-rewrites-a-description)). The protein terms are another matter.
-The reading that predicts the `p.` description works from the reference and the edited sequence, so it gives every
-spelling of one coding change the same first changed residue, frame and stops, and the terms follow it: they can never
-contradict the `p.` description weaver writes for the same change. The two readings can place one change twice. An
-insertion written just before the CDS whose 3'-most spelling changes the start codon is in the 5'UTR by its positions
-and `start_lost` by its codons, and both terms are stated.
+`c.4del`, `c.6del` and `c.4_5delinsA` take one A out of the same run of three, and an application can hold any of them.
+Terms that followed the spelling would give one change a term in one form and another term, or a refusal, in the next.
+So the terms follow the edit: the description is applied, the bases it writes back are set aside, and what is left is
+located.
 
-The nomenclature defines a duplication as a copy inserted directly 3' of the original, so the copy's place is the
-junction after the last base written. A delins that writes some bases back as they were changes only the others, and is
-read at those: against the record's bases on the transcript, against the genome's in an intron.
+A change in a repeat still has several positions, and they can lie in different places. Inside an exon weaver already
+has a rule for which one a description is written at, the 3' rule as far as the exon's last base
+([a shift stops at an exon junction](#a-shift-stops-at-an-exon-junction)), and the protein consequence is read there
+too, so the terms are read there. In an intron weaver carries a description as given
+([intronic positions are carried as given](#intronic-positions-are-carried-as-given)) and has no position to prefer: the
+terms are stated when all positions agree, and the change is refused as `PositionsDiffer` when they do not. A change
+that can be written in the exon and in the intron beside it, or an insertion between the two, is refused as
+`AcrossExonBorder` ([below](#consequence-terms-are-refused-where-they-depend-on-what-weaver-does-not-know)).
 
-One term needs both readings. `stop_retained_variant` says that a base of the stop codon changed and the stop remains,
-so it is stated for a change written in the coding sequence that leaves the protein and its stop as they were. The same
-sequence written as an insertion after the stop codon is a `3_prime_UTR_variant` and nothing else.
+A range written from one exon into the next is the genomic range
+([above](#a-range-across-an-exon-junction-is-the-genomic-range)), so a delins over it that writes the exon bases back is
+the deletion of the intron. The bases of an intron and of a flank are the genome's, so reading the change needs the
+genome the transcript is placed on.
+
+Where translation starts decides how the protein is read. A change whose 3'-most position lies past the start codon is
+read by its codons. One that reaches no further than the start codon and leaves the whole coding sequence in place is a
+`5_prime_UTR_variant` ([below](#a-change-to-the-start-codon-is-start_lost-alone)). A change after which the record still
+reads everything through the stop codon is a `3_prime_UTR_variant`, and `stop_retained_variant` is stated for a change
+in the stop codon that leaves the protein and its stop as they were.
 
 **Example:**
 
-| Input                        |     | Output                                          | Note                                                    |
-| :--------------------------- | :-: | :---------------------------------------------- | :------------------------------------------------------ |
-| `NM_F.1:c.7+1_7+2dup`        | `→` | `splice_region_variant`, `intron_variant`       | the copy goes in after `+2`; the donor's `GT` is intact |
-| `NM_F.1:c.21dup`             | `→` | `frameshift_variant`, `splice_region_variant`   | written on the exon's last base, and read in the exon   |
-| `NM_F.1:c.14_19delinsGTCGCG` | `→` | `missense_variant`                              | only c.14 changes; c.19 is beside the intron            |
-| `NM_F.1:c.7+1_7+3delinsGTC`  | `→` | `splice_donor_region_variant`, `intron_variant` | only `+3` changes; the donor's `GT` is written back     |
-| `NM_F.1:c.26_27insA`         | `→` | `stop_retained_variant`                         | `TAA` becomes `TAA A`                                   |
-| `NM_F.1:c.27_*1insA`         | `→` | `3_prime_UTR_variant`                           | the same sequence, written after the stop codon         |
-| `NM_F.1:c.13_15dup`          | `→` | `inframe_insertion`                             | as the insertion that makes the same sequence           |
-| `NM_F.1:c.-1_1insATA`        | `→` | `start_lost`, `5_prime_UTR_variant`             | its 3'-most spelling makes the start codon `ATA`        |
-| `NM_020451.2:c.380G>A`       | `→` | `stop_gained`                                   | SEPN1's selenocysteine `TGA` made `TAA`                 |
+| Input                        |     | Output                                          | Note                                                         |
+| :--------------------------- | :-: | :---------------------------------------------- | :----------------------------------------------------------- |
+| `NM_F.1:c.4del`              | `→` | `frameshift_variant`, `splice_region_variant`   | read at c.6, the last A of the run, in the exon's last three |
+| `NM_F.1:c.4_5delinsA`        | `→` | `frameshift_variant`, `splice_region_variant`   | the same change                                              |
+| `NM_F.1:c.14_19delinsGTCGCG` | `→` | `missense_variant`                              | only c.14 changes; c.19 is beside the intron                 |
+| `NM_F.1:c.7+4_7+6delinsCGC`  | `→` | `splice_donor_region_variant`, `intron_variant` | `+4` and `+6` change; the fifth base is written back         |
+| `NM_F.1:c.7+9_7+10dup`       | `→` | `intron_variant`                                | every position of the copy is past the eighth base           |
+| `NM_F.1:c.7+2_7+3insA`       | `→` | refused, `PositionsDiffer`                      | the A can go in after `+2`, `+3` or `+4`                     |
+| `NM_F.1:c.21dup`             | `→` | refused, `AcrossExonBorder`                     | the exon ends in G and the intron starts with G              |
+| `NM_F.1:c.21+1dup`           | `→` | refused, `AcrossExonBorder`                     | the same change                                              |
+| `NM_F.1:c.6_8delinsACT`      | `→` | as `NM_F.1:c.7+1_8-1del`                        | c.6 and c.8 are written back; the intron is removed          |
+| `NM_F.1:c.26_27insA`         | `→` | `3_prime_UTR_variant`                           | `TAA` then `A`: the stop codon is as it was                  |
+| `NM_F.1:c.25_26insAG`        | `→` | `stop_retained_variant`                         | `TAA` becomes `TAG A`                                        |
+| `NM_F.1:c.13_15dup`          | `→` | `inframe_insertion`                             | as the insertion that makes the same sequence                |
+| `NM_020451.2:c.380G>A`       | `→` | `stop_gained`                                   | SEPN1's selenocysteine `TGA` made `TAA`                      |
 
-- **Differs:** Ensembl VEP reads a duplication written in HGVS as an insertion before the first base of its range on the
-  genome's plus strand, which is the junction before the range on a plus-strand transcript. The two readings give
-  different splice terms where one of the two junctions is beside an exon border: 9 rows of the sample. It compares a
-  delins with the reference base by base, and reads bases a delins adds over the reference bases that follow its range,
-  so a delins ending at an exon's last base is a `splice_donor_variant` to it: 3 rows.
-- **Spec (agrees; silent on where an insertion lies):**
-  [duplication](https://hgvs-nomenclature.org/stable/recommendations/DNA/duplication/): "a copy of one or more
-  nucleotides are inserted directly 3' of the original copy of that sequence". The Sequence Ontology defines the terms
-  by regions and does not say which region an insertion between two of them is in.
+- **Differs:** Ensembl VEP reads a change at the position its input gives. For an insertion or deletion in a repeat,
+  that is another position than weaver's when the input is not 3'-most on the transcript, and for a duplication it can
+  be the junction before the copied bases. The terms differ where one of the two positions is in the three exon bases
+  beside an intron: 10 rows of the sample, and 412 of 1.2 million pairs when each variant is read on every transcript.
+  VEP locates a delins over the whole range it is written on. On 3 rows of the sample, each a delins, its splice terms
+  differ from weaver's for a cause the comparison does not establish
+  ([the design's appendix](consequence_terms.md#differences-with-no-established-kind)). For the duplication
+  `NM_000249.4:c.2271_*3dup`, which leaves the protein and its stop as they were, VEP states `inframe_insertion` and
+  `coding_sequence_variant` and weaver `3_prime_UTR_variant`: 1 row.
+- **Spec (agrees; silent on which position):** the nomenclature's
+  [3' rule](https://hgvs-nomenclature.org/stable/recommendations/general/) gives a change in a repeat one description,
+  and its [duplication](https://hgvs-nomenclature.org/stable/recommendations/DNA/duplication/) page has "a copy of one
+  or more nucleotides are inserted directly 3' of the original copy of that sequence". The Sequence Ontology defines the
+  terms by regions and does not say which position of a change in a repeat is the one to locate.
 
 <details>
-<summary><strong>Tests asserting this choice (10)</strong></summary>
+<summary><strong>Tests asserting this choice (17)</strong></summary>
 
-`consequence_terms_test::a_duplication_in_an_intron_is_the_insertion_after_its_last_base`,
-`::a_duplication_of_an_exons_last_base_is_read_in_the_exon`,
+`consequence_terms_test::every_spelling_of_one_change_has_the_same_answer`,
+`::a_deletion_in_a_run_of_one_base_is_read_at_its_last_base`, `::the_same_deletion_written_at_the_runs_last_base`,
+`::the_same_deletion_written_as_a_delins`,
 `::a_delins_that_writes_one_changed_base_among_kept_ones_is_read_at_that_base`,
-`::a_delins_in_an_intron_is_read_at_the_base_it_changes`,
-`::an_insertion_inside_the_stop_codon_that_keeps_it_is_stop_retained`,
-`::an_insertion_after_the_stop_codon_is_in_the_3_utr`, `::a_duplication_of_the_stop_codons_last_base_is_in_the_3_utr`,
-`::a_duplication_of_a_codon_is_an_inframe_insertion`,
-`::an_insertion_before_the_start_codon_whose_3_prime_spelling_changes_it_is_start_lost`,
-`::a_selenocysteine_codon_made_a_stop_codon_is_stop_gained`.
+`::a_delins_in_an_intron_that_writes_the_fifth_base_back_leaves_it`,
+`::a_delins_that_writes_the_stop_codon_back_between_two_changes_leaves_it`,
+`::a_duplication_in_an_intron_whose_every_position_is_only_intronic`,
+`::an_insertion_in_an_intron_that_could_be_written_in_two_windows`,
+`::a_deletion_in_an_intron_that_could_be_written_on_the_donor_or_past_it`,
+`::a_duplication_of_an_exons_last_base_that_the_intron_starts_with`,
+`::the_same_duplication_written_on_the_introns_first_base`,
+`::a_delins_over_an_exon_junction_that_writes_its_exon_bases_back_removes_the_intron`,
+`::the_same_insertion_written_inside_the_stop_codon_is_in_the_3_utr`,
+`::an_insertion_that_makes_the_stop_codon_another_stop_codon_is_stop_retained`,
+`::a_duplication_of_a_codon_is_an_inframe_insertion`, `::a_selenocysteine_codon_made_a_stop_codon_is_stop_gained`.
 
 </details>
 
@@ -3205,8 +3231,8 @@ in place, so calling it a donor variant would claim a change that did not happen
 | `NM_F.1:c.8-3C>T`      | `→` | `splice_region_variant`, `splice_polypyrimidine_tract_variant`, `intron_variant` |
 | `NM_F.1:c.8-17C>T`     | `→` | `splice_polypyrimidine_tract_variant`, `intron_variant`                          |
 | `NM_F.1:c.7+1_7+2insA` | `→` | `splice_donor_variant`                                                           |
-| `NM_F.1:c.7+2_7+3insA` | `→` | `splice_region_variant`, `intron_variant`                                        |
-| `NM_F.1:c.7+2_7+5del`  | `→` | `splice_donor_variant`, `splice_donor_5th_base_variant`, `intron_variant`        |
+| `NM_F.1:c.7+2_7+3insC` | `→` | `splice_region_variant`, `intron_variant`                                        |
+| `NM_F.1:c.7+2_7+6del`  | `→` | `splice_donor_variant`, `splice_donor_5th_base_variant`, `intron_variant`        |
 | `NM_F.1:c.20A>T`       | `→` | `missense_variant`, `splice_region_variant`                                      |
 
 - **Agrees:** Ensembl VEP, by its code (the intron effects of a transcript variation allele) and on every intronic
@@ -3216,7 +3242,7 @@ in place, so calling it a donor variant would claim a change that did not happen
   them: `splice_region_variant` is "within 1-3 bases of the exon or 3-8 bases of the intron".
 
 <details>
-<summary><strong>Tests asserting this choice (30)</strong></summary>
+<summary><strong>Tests asserting this choice (32)</strong></summary>
 
 `consequence_terms_test::the_first_base_of_an_intron_is_the_splice_donor` to
 `::the_eighteenth_last_base_of_an_intron_is_only_intronic` (fifteen positions);
@@ -3228,7 +3254,9 @@ in place, so calling it a donor variant would claim a change that did not happen
 `::a_change_in_the_last_three_bases_of_an_exon_is_also_splice_region`,
 `::a_change_in_the_first_three_bases_of_an_exon_is_also_splice_region`,
 `::a_change_at_the_fourth_base_from_an_exon_border_is_not_splice_region`; the same on the minus strand (five);
-`::every_substitution_beside_a_shank3_exon_has_its_windows_terms`.
+`::every_substitution_beside_a_shank3_exon_has_its_windows_terms`,
+`::every_substitution_beside_an_exon_of_shank3_turned_to_the_minus_strand_has_its_windows_terms`,
+`::every_substitution_beside_an_hbb_exon_on_the_minus_strand_has_its_windows_terms`.
 
 </details>
 
@@ -3237,36 +3265,59 @@ ______________________________________________________________________
 ### A change to the start codon is start_lost alone
 
 > **A change the protein reading finds to alter the start codon has one protein term, `start_lost`, whether it is a
-> substitution, an insertion or a deletion. No frameshift or in-frame term is stated beside it.**
+> substitution, an insertion or a deletion. No frameshift or in-frame term is stated beside it. A change that reaches no
+> further than the start codon and leaves the whole coding sequence as it was is a `5_prime_UTR_variant` and not
+> `start_lost`, however it is written.**
 
-The protein consequence of such a change is `p.(Met1?)`, a change from Met1 on of which nothing more is said
+The protein consequence of a change to the start codon is `p.(Met1?)`, a change from Met1 on of which nothing more is
+said
 ([a change to the start codon is an unknown change from Met1](#a-change-to-the-start-codon-is-an-unknown-change-from-met1)):
 translation may start elsewhere, or not at all. A frameshift term would say that the frame downstream of the start is
 disrupted, which presumes translation still starts where it did. The change keeps its location terms.
-`start_retained_variant` is never stated: the protein reading places a change that leaves the first codon as it was
-before the codon or after it, so no base of the codon is changed.
 
-**Example:**
+Some changes can be written into the start codon and leave it standing. Before a start codon whose first base repeats
+the base before it, `c.-1del` is also `c.1del`: by its 3'-most position it removes the A of `ATG`, and the edited record
+reads `ATG` and the whole coding sequence all the same, one base nearer its start. Such a change is in the 5'UTR. A
+change whose 3'-most position lies past the start codon is another matter: the record is unchanged through the start
+codon, translation starts where it did, and the change is read by its codons. `start_retained_variant` is never stated:
+a change that leaves the first codon as it was lies before it or after it.
 
-| Input              |     | Output                              |
-| :----------------- | :-: | :---------------------------------- |
-| `NM_F.1:c.1A>G`    | `→` | `start_lost`                        |
-| `NM_F.1:c.2del`    | `→` | `start_lost`                        |
-| `NM_F.1:c.-2_2del` | `→` | `start_lost`, `5_prime_UTR_variant` |
+**Example** (`NM_K.1` is `GCCA`, then `ATG AAA CTG TAA`, then `CCG`):
+
+| Input              |     | Output                                        | Note                                             |
+| :----------------- | :-: | :-------------------------------------------- | :----------------------------------------------- |
+| `NM_F.1:c.1A>G`    | `→` | `start_lost`                                  |                                                  |
+| `NM_F.1:c.2del`    | `→` | `start_lost`                                  |                                                  |
+| `NM_F.1:c.-2_2del` | `→` | `start_lost`, `5_prime_UTR_variant`           |                                                  |
+| `NM_K.1:c.-1del`   | `→` | `5_prime_UTR_variant`                         | `GCC ATG AAA`: the coding sequence is as it was  |
+| `NM_K.1:c.-1dup`   | `→` | `5_prime_UTR_variant`                         | as `c.-1_1insA` and `c.1dup`                     |
+| `NM_F.1:c.-2_1del` | `→` | `5_prime_UTR_variant`                         | as `c.-3_-1del`                                  |
+| `NM_K.1:c.1_3dup`  | `→` | `inframe_insertion`                           | `ATG ATG AAA`: a residue after the first         |
+| `NM_F.1:c.-2_5dup` | `→` | `frameshift_variant`, `splice_region_variant` | the copy goes in after c.5, past the start codon |
 
 - **Differs:** Ensembl VEP states `frameshift_variant`, `start_lost` and `start_retained_variant` together for a
   one-base deletion in the start codon (`NC_000013.11:g.32316461del` on `NM_000059.4`), and an in-frame term beside
   `start_lost` for an in-frame one, so its most severe term for a frameshift there is `frameshift_variant`: 7 rows of
-  the sample.
+  the sample. For `c.1dup` before a start codon that follows an A, which leaves the coding sequence in place, it states
+  the same three terms and weaver `5_prime_UTR_variant`: no row of the sample, 2 pairs when each variant is read on
+  every transcript. Its code has the rule weaver follows: an insertion or deletion has not altered the start when the
+  edited sequence still ends with the whole coding sequence (`VariationEffect.pm`, `_ins_del_start_altered`).
 - **Spec (agrees; silent on other terms beside it):** the Sequence Ontology's `start_lost` is "a codon variant that
   changes at least one base of the canonical start codon".
 
 <details>
-<summary><strong>Tests asserting this choice (4)</strong></summary>
+<summary><strong>Tests asserting this choice (13)</strong></summary>
 
 `consequence_terms_test::a_substitution_in_the_start_codon_is_start_lost`,
 `::a_deletion_inside_the_start_codon_is_start_lost`,
 `::a_deletion_from_the_5_utr_into_the_start_codon_is_start_lost_in_the_5_utr`,
+`::a_deletion_of_the_base_before_a_start_codon_that_begins_with_the_same_base`,
+`::a_duplication_of_the_base_before_a_start_codon_that_begins_with_the_same_base`,
+`::an_insertion_of_the_start_codons_first_base_before_it`, `::the_same_insertion_written_as_a_duplication_of_that_base`,
+`::the_same_insertion_written_inside_the_start_codon`, `::on_the_minus_strand_the_same_insertion_is_in_the_5_utr`,
+`::the_same_deletion_written_into_the_start_codon_is_in_the_5_utr`,
+`::a_duplication_of_the_start_codon_adds_a_residue_after_it`,
+`::a_duplication_from_the_5_utr_into_the_coding_sequence_past_the_start_codon`,
 `::every_coding_substitution_of_shank3_has_its_codons_term`.
 
 </details>
@@ -3338,9 +3389,12 @@ too. `stop_gained` is the more severe term, so it is the first.
 | `NM_F.1:c.14_15insGGG` | `→` | `stop_gained`, `inframe_insertion`  | `TAT` becomes `TAG GGT`         |
 | `NM_F.1:c.14del`       | `→` | `frameshift_variant`                | the new frame's stop is further |
 
-- **Differs:** Ensembl VEP states `frameshift_variant` alone for a deletion whose first changed residue is a stop, and
-  for some insertions: 259 rows of the sample, on which its most severe term is `frameshift_variant` and weaver's is
-  `stop_gained`.
+- **Differs:** Ensembl VEP states `frameshift_variant` alone for a frameshift whose first changed residue is a stop (248
+  rows of the sample) and for one that writes residues and then a stop (10 rows). On these its most severe term is
+  `frameshift_variant` and weaver's is `stop_gained`. It states `stop_gained` beside `frameshift_variant` where the
+  second new residue is a stop, which weaver leaves to the frameshift: `NM_000440.3:c.1651_1652insCATG`,
+  `p.(Lys551ThrfsTer2)`, 1 row. For an in-frame change whose first changed residue is a stop it states `stop_gained`
+  alone, without the in-frame term: 4 rows.
 - **Spec (agrees):** the Sequence Ontology's `stop_gained` is "a sequence variant whereby at least one base of a codon
   is changed, resulting in a premature stop codon".
 
@@ -3396,76 +3450,156 @@ bases written inside it have this one term.
 
 ______________________________________________________________________
 
-### Consequence terms are refused where they depend on what weaver does not know
+### An intron of thirteen bases or fewer has no splice terms
 
-> **A change that lies across an exon border, removes a whole exon, is written across the start codon and leaves it
-> while changing a coding base, reaches the stop codon and does more than lose it or add residues before it, touches an
-> alignment gap, is on a coding sequence that reads through a stop codon, is open at an end or is not declared to end at
-> a stop codon, lies more than 5,000 bases from the transcript, or is a cis allele has no terms. `consequence_terms`
-> fails with `NoConsequenceTerms` and the reason; no term stands in for one that is not known.**
+> **A change in an intron of thirteen bases or fewer, or in the three exon bases beside one, is refused as
+> `ShortIntron`. An intron of fourteen bases is read as any other.**
 
-Each of these is a change weaver reads, projects and normalises. Its terms need something more. Across an exon border
-they follow from how the transcript is then spliced; a range written from one exon into the next covers the intron
-between them ([above](#a-range-across-an-exon-junction-is-the-genomic-range)), whatever bases it writes back. At the
-stop codon, a count of bases that includes the stop or the 3'UTR says nothing about the frame of the residues before it.
-At an alignment gap the transcript record and the genome disagree about which bases the exon has, or about how far the
-change is from the exon's border. On a coding sequence that reads through a `TAG` or `TAA`, the protein reading takes
-that codon for a stop in the edited sequence. A term stated anyway would look the same to a caller as one that was read.
+A RefSeq transcript whose record lacks a few bases of the genome can be placed with those bases as an intron. Ensembl
+takes an intron of thirteen bases or fewer for such an artefact, which it calls a frameshift intron: it states no splice
+term for a change in one, and reads the change as lying in the exon. The splice terms are Ensembl's, defined by its
+windows, so a `splice_donor_variant` stated where Ensembl's own rules have no donor would not mean what the term means
+in its answers. Nor does weaver know that the intron is an artefact, so it does not read the change as exonic either.
 
-**Example** (`NM_GI.1` carries a base the genome lacks at c.15; `NM_LI.1` starts its second exon with four such bases,
-c.8 to c.11; `NM_RT.1`'s CDS is `ATG AAA TAG CTG GCC TAA`; `NM_NS.1`'s is declared as `ATG AAA CTG GCC CCC`; `NM_OPEN.1`
-has a CDS open at its 3' end):
+**Example** (`NM_S.1` is `NM_F.1`'s record placed with a first intron of thirteen bases and a second of fourteen):
 
-| Input                           |     | Output                      | Note                                                      |
-| :------------------------------ | :-: | :-------------------------- | :-------------------------------------------------------- |
-| `NM_F.1:c.6_7+2del`             | `→` | refused, `AcrossExonBorder` | exon and intron bases                                     |
-| `NM_F.1:c.7_7+1insA`            | `→` | refused, `AcrossExonBorder` | written between the exon's border and the intron          |
-| `NM_F.1:c.7_8insA`              | `→` | refused, `AcrossExonBorder` | between two exons: two places on the genome               |
-| `NM_F.1:c.6_8delinsGCT`         | `→` | refused, `AcrossExonBorder` | the range covers the intron, though only c.6 is rewritten |
-| `NM_F.1:c.*10dup`               | `→` | refused, `AcrossExonBorder` | the copy lands beyond the transcript's last base          |
-| `NM_F.1:c.8_21del`              | `→` | refused, `WholeExon`        |                                                           |
-| `NM_F.1:c.-3_7delinsTCCATGAAAT` | `→` | refused, `AcrossStartCodon` | changes c.-3 and c.7 and writes the `ATG` back            |
-| `NM_F.1:c.23_26del`             | `→` | refused, `AcrossStopCodon`  | changes the last residue and removes two stop bases       |
-| `NM_F.1:c.23_25delinsTTC`       | `→` | refused, `AcrossStopCodon`  | changes the last residue and makes the stop `CAA`         |
-| `NM_F.1:c.-2_1del`              | `→` | `5_prime_UTR_variant`       | written into the start codon; the CDS is as it was        |
-| `NM_GI.1:c.15A>G`               | `→` | refused, `AlignmentGap`     |                                                           |
-| `NM_LI.1:c.12T>C`               | `→` | refused, `AlignmentGap`     | first base of the exon on the genome, fifth on the record |
-| `NM_RT.1:c.4A>G`                | `→` | refused, `ReadThroughStop`  |                                                           |
-| `NM_OPEN.1:c.14A>G`             | `→` | refused, `OpenCds`          |                                                           |
-| `NM_NS.1:c.10G>A`               | `→` | refused, `NoStopCodon`      | the CDS is declared to end at `CCC`                       |
-| `NM_F.1:c.-6-5000del`           | `→` | `upstream_gene_variant`     |                                                           |
-| `NM_F.1:c.-6-5001del`           | `→` | refused, `BeyondFlank`      |                                                           |
-| `NM_F.1:c.[14A>G;15T>C]`        | `→` | refused, `CisAllele`        |                                                           |
+| Input              |     | Output                                                        | Note                               |
+| :----------------- | :-: | :------------------------------------------------------------ | :--------------------------------- |
+| `NM_S.1:c.7+1G>A`  | `→` | refused, `ShortIntron`                                        |                                    |
+| `NM_S.1:c.6A>C`    | `→` | refused, `ShortIntron`                                        | two bases before the short intron  |
+| `NM_S.1:c.21+1G>A` | `→` | `splice_donor_variant`, `splice_polypyrimidine_tract_variant` | fourteen bases: `+1` is also `-14` |
 
-- **Differs:** Ensembl VEP states terms for each. For a deletion across an exon border it reports the windows the
-  deletion overlaps with `coding_sequence_variant`, which names no effect on the protein; 3 rows of the sample are
-  refused by weaver and answered by Ensembl.
-- **Spec (silent):** the Sequence Ontology defines terms, not when one applies to a change that spans several regions.
+- **Differs:** Ensembl VEP skips the splice terms of an intron whose last base is at most twelve after its first
+  (`BaseTranscriptVariation.pm`, `abs($intron_end - $intron_start) <= 12`; `BaseTranscriptVariationAllele.pm`,
+  `within_frameshift_intron`) and counts a change in it as within the coding sequence or the cDNA
+  (`VariationEffect.pm`). The store's placements of the sample's transcripts hold no such intron: no row of the sample
+  and no pair of the second comparison is refused for this.
+- **Spec (silent):** the Sequence Ontology defines the splice terms by distance from an intron's ends and sets no least
+  length for an intron.
 
 <details>
-<summary><strong>Tests asserting this choice (32)</strong></summary>
+<summary><strong>Tests asserting this choice (4)</strong></summary>
+
+`consequence_terms_test::a_change_in_an_intron_of_thirteen_bases`,
+`::a_change_in_the_exon_bases_before_an_intron_of_thirteen_bases`,
+`::a_change_in_the_exon_bases_after_an_intron_of_thirteen_bases`,
+`::an_intron_of_fourteen_bases_is_read_from_both_its_ends`.
+
+</details>
+
+______________________________________________________________________
+
+### Consequence terms are refused where they depend on what weaver does not know
+
+> **A change has no terms when it lies across an exon border or can be written on either side of one, removes a whole
+> exon, has positions in an intron or a flank that differ in their terms, alters the 5'UTR and the coding sequence
+> together and leaves the start codon, alters the stop codon so that the stop is lost and changes a residue before it,
+> touches an alignment gap, is on a coding sequence that reads through a stop codon, depends on a start or stop codon
+> the coding sequence lacks, lies more than 5,000 bases from the transcript, or is a cis allele. `consequence_terms`
+> fails with `NoConsequenceTerms` and the reason; no term stands in for one that is not known. Every spelling of one
+> change is refused alike.**
+
+Each of these is a change weaver reads, projects and normalises. Its terms need something more. At an exon border they
+follow from how the transcript is then spliced: a base inserted between an exon's last base and the intron, or a G
+removed where the exon ends in G and the intron starts with G, is in the exon or in the intron, and the sequence does
+not say which. At the stop codon, a count of bases that includes the stop or the 3'UTR says nothing about the frame of
+the residues before it. At an alignment gap the transcript record and the genome disagree about which bases the exon
+has, or about how far the change is from the exon's border. On a coding sequence that reads through a `TAG` or `TAA`,
+the protein reading takes that codon for a stop in the edited sequence. A term stated anyway would look the same to a
+caller as one that was read.
+
+A refusal is no wider than what is not known. On a coding sequence that is open at one end, or declared to end at a
+codon that is not a stop, a change in an intron, in the UTR at the other end or in a flank has its terms; a coding
+change, a position numbered from the missing codon, and a change after a coding sequence whose end is not known do not.
+A deletion in frame that can be written into the stop codon and leaves the stop read is an `inframe_deletion`.
+
+A transcript model whose coding sequence does not lie in its record is not refused but an error, a `ValidationError`, as
+is a position too large to count.
+
+**Example** (`NM_GI.1` carries three bases the genome lacks, c.15 to c.17; `NM_LI.1` starts its second exon with three
+such bases, c.8 to c.10; `NM_TT.1` is `GCC`, then `ATG AAA TAT TAA`, then `CCG`; `NM_RT.1`'s CDS is
+`ATG AAA TAG CTG GCC TAA`; `NM_NS.1`'s is declared as `ATG AAA CTG GCC CCC`; `NM_OPEN.1` has a CDS open at its 3' end;
+`NM_INT.1` has a first codon at which translation does not start):
+
+| Input                           |     | Output                      | Note                                                            |
+| :------------------------------ | :-: | :-------------------------- | :-------------------------------------------------------------- |
+| `NM_F.1:c.6_7+2del`             | `→` | refused, `AcrossExonBorder` | exon and intron bases                                           |
+| `NM_F.1:c.7_7+1insA`            | `→` | refused, `AcrossExonBorder` | between the exon's last base and the intron                     |
+| `NM_F.1:c.7delinsCA`            | `→` | refused, `AcrossExonBorder` | the same insertion, written on the exon's last base             |
+| `NM_F.1:c.7dup`                 | `→` | refused, `AcrossExonBorder` | the copy goes in at the border                                  |
+| `NM_F.1:c.21del`                | `→` | refused, `AcrossExonBorder` | the exon ends in G and the intron starts with G                 |
+| `NM_F.1:c.7_8insA`              | `→` | refused, `AcrossExonBorder` | between two exons: two places on the genome                     |
+| `NM_F.1:c.6_8delinsGCT`         | `→` | refused, `AcrossExonBorder` | rewrites c.6 and removes the intron                             |
+| `NM_F.1:c.*10dup`               | `→` | refused, `AcrossExonBorder` | the copy goes in after the transcript's last base               |
+| `NM_F.1:c.8_21del`              | `→` | refused, `WholeExon`        |                                                                 |
+| `NM_F.1:c.7+2_7+3insA`          | `→` | refused, `PositionsDiffer`  | after `+2` in the splice region, after `+3` in the donor region |
+| `NM_F.1:c.-3_7delinsTCCATGAAAT` | `→` | refused, `AcrossStartCodon` | changes c.-3 and c.7 and writes the `ATG` back                  |
+| `NM_F.1:c.23_26del`             | `→` | refused, `AcrossStopCodon`  | changes the last residue and removes a base of the stop         |
+| `NM_F.1:c.23_25delinsTTC`       | `→` | refused, `AcrossStopCodon`  | changes the last residue and makes the stop `CAA`               |
+| `NM_TT.1:c.7_9del`              | `→` | `inframe_deletion`          | also `c.9_11del`; the stop is still read                        |
+| `NM_GI.1:c.15C>G`               | `→` | refused, `AlignmentGap`     |                                                                 |
+| `NM_GI.1:c.14_15delinsGC`       | `→` | `missense_variant`          | only c.14 changes                                               |
+| `NM_LI.1:c.11T>C`               | `→` | refused, `AlignmentGap`     | first base of the exon on the genome, fourth on the record      |
+| `NM_RT.1:c.4A>G`                | `→` | refused, `ReadThroughStop`  |                                                                 |
+| `NM_OPEN.1:c.14A>G`             | `→` | refused, `OpenCds`          |                                                                 |
+| `NM_OPEN.1:c.7+1G>A`            | `→` | `splice_donor_variant`      | the missing stop codon has no part in it                        |
+| `NM_INT.1:c.-1_1insGCC`         | `→` | refused, `OpenCds`          | the bases before the first codon may be coding                  |
+| `NM_NS.1:c.10G>A`               | `→` | refused, `NoStopCodon`      | the CDS is declared to end at `CCC`                             |
+| `NM_F.1:c.-6-5000del`           | `→` | `upstream_gene_variant`     |                                                                 |
+| `NM_F.1:c.-6-5001del`           | `→` | refused, `BeyondFlank`      |                                                                 |
+| `NM_F.1:c.[14A>G;15T>C]`        | `→` | refused, `CisAllele`        |                                                                 |
+
+- **Differs:** Ensembl VEP states terms for each. For a deletion across an exon border it reports the windows the
+  deletion overlaps with `coding_sequence_variant`, which names no effect on the protein. For a change that can be
+  written on either side of a border it answers by the position its input gives. 19 rows of the sample are refused by
+  weaver and answered by Ensembl, 17 of them at an exon border; of 1.2 million pairs when each variant is read on every
+  transcript, 613 are refused at an exon border and 142 for positions that differ.
+- **Spec (silent):** the Sequence Ontology defines terms, not when one applies to a change that spans several regions or
+  has several positions.
+
+<details>
+<summary><strong>Tests asserting this choice (57)</strong></summary>
 
 `consequence_terms_test::a_deletion_from_an_exon_into_its_intron`, `::a_deletion_from_an_intron_into_its_exon`,
 `::an_insertion_between_an_exons_last_base_and_the_intron`,
-`::an_insertion_between_the_last_base_of_one_exon_and_the_first_of_the_next`, `::a_deletion_of_bases_of_two_exons`,
+`::the_same_insertion_written_as_a_delins_of_the_exons_last_base`,
+`::an_insertion_between_the_last_base_of_one_exon_and_the_first_of_the_next`,
+`::an_insertion_before_an_exons_first_base_written_as_a_delins_of_it`, `::a_duplication_of_an_exons_last_base`,
+`::an_insertion_of_the_introns_first_base_at_the_border`,
+`::the_same_insertion_written_as_a_duplication_of_the_introns_first_base`,
+`::an_insertion_of_the_introns_last_base_before_it`,
+`::the_same_insertion_written_as_a_duplication_of_the_introns_last_base`,
+`::a_deletion_of_an_exons_last_base_that_the_intron_starts_with`, `::a_deletion_of_bases_of_two_exons`,
 `::a_delins_over_an_exon_junction_whatever_bases_it_writes_back`, `::a_duplication_of_the_transcripts_last_base`,
-`::a_duplication_of_an_introns_last_bases_lands_on_the_border`, `::a_deletion_of_exactly_one_exon`,
-`::a_deletion_from_one_intron_to_the_next`, `::a_substitution_of_an_exon_of_one_base_is_read_as_any_other`,
+`::a_duplication_of_a_whole_exon_and_bases_beside_it`, `::a_duplication_of_an_introns_first_two_bases`,
+`::a_duplication_of_an_introns_last_bases`, `::a_deletion_of_exactly_one_exon`,
+`::a_deletion_from_one_intron_to_the_next`,
+`::an_insertion_that_could_be_written_5000_or_5001_bases_before_the_transcript`,
 `::a_delins_from_the_5_utr_that_leaves_the_start_codon_and_changes_a_coding_base`,
 `::a_deletion_from_the_5_utr_into_a_first_codon_that_does_not_initiate`,
-`::a_deletion_that_changes_the_last_residue_and_reaches_the_stop_codon`,
+`::a_frameshift_that_changes_the_last_residue_and_removes_a_base_of_the_stop_codon`,
+`::a_frameshift_from_the_last_codon_through_the_stop_codon_into_the_3_utr`,
+`::a_deletion_in_frame_that_changes_the_last_residue_and_loses_the_stop`,
 `::a_delins_of_as_many_bases_that_changes_the_last_residue_and_loses_the_stop`,
-`::the_same_deletion_written_into_the_start_codon_is_in_the_5_utr`,
-`::a_duplication_of_a_whole_exon_and_bases_beside_it`, `::an_insertion_written_over_a_base_the_genome_lacks`,
-`::a_cds_declared_to_end_at_a_codon_that_is_not_a_stop`, `::a_base_the_genome_lacks`,
-`::a_deletion_either_side_of_a_base_the_transcript_lacks`,
+`::a_deletion_of_the_last_codon_that_could_be_written_into_the_stop_codon`, `::a_base_the_genome_lacks`,
+`::a_deletion_either_side_of_bases_the_transcript_lacks`, `::an_insertion_written_over_bases_the_genome_lacks`,
 `::a_base_beside_an_exon_border_on_the_genome_and_not_on_the_record`,
+`::the_same_change_written_as_a_delins_that_writes_such_a_base_back`,
 `::a_coding_change_where_the_reference_reads_through_a_stop_that_is_not_tga`,
-`::a_transcript_whose_cds_is_open_at_an_end`, `::a_position_numbered_from_the_open_end_of_a_cds`,
-`::a_change_5001_bases_before_the_transcript`, `::a_change_5001_bases_after_the_transcript`,
-`::an_insertion_with_a_base_5001_before_the_transcript_beside_it`,
+`::a_coding_change_on_a_cds_open_at_an_end`, `::a_position_numbered_from_the_open_end_of_a_cds`,
+`::a_position_numbered_from_the_open_start_of_a_cds`, `::an_intronic_position_numbered_from_the_open_start_of_a_cds`,
+`::a_change_before_a_first_codon_that_does_not_initiate`, `::an_intron_of_a_transcript_whose_cds_is_open_at_an_end`,
+`::the_5_utr_of_a_transcript_whose_cds_is_open_at_its_other_end`,
+`::the_flank_of_a_transcript_whose_cds_is_open_at_an_end`,
+`::the_3_utr_of_a_transcript_whose_cds_is_open_at_its_other_end`,
+`::the_5_utr_of_a_transcript_whose_cds_has_no_stop_codon`, `::an_intron_of_a_transcript_whose_cds_has_no_stop_codon`,
+`::a_coding_change_on_a_cds_declared_to_end_at_a_codon_that_is_not_a_stop`,
+`::a_change_after_a_cds_declared_to_end_at_a_codon_that_is_not_a_stop`, `::a_change_5001_bases_before_the_transcript`,
+`::a_change_5001_bases_after_the_transcript`, `::an_insertion_with_a_base_5001_before_the_transcript_beside_it`,
 `::a_deletion_whose_nearest_base_is_5000_before_the_transcript_is_upstream`, `::a_cis_allele`,
-`::every_coding_substitution_of_shank3_has_its_codons_term` (the bases GRCh38 lacks, and the three before them);
+`::a_cds_declared_past_the_last_base_of_its_record`, `::a_cds_declared_to_end_before_it_starts`,
+`::a_position_too_large_to_count_from_the_start_codon`, `::every_coding_substitution_of_shank3_has_its_codons_term` (the
+bases GRCh38 lacks, and the three before them);
 `tests/test_consequence_terms.py::test_a_refused_change_carries_its_description_and_the_refusal`.
 
 </details>

@@ -265,6 +265,9 @@ is a `p.` description. _Avoid_: effect, impact, molecular consequence; "conseque
 **Splice window**: A run of bases beside an exon border that Ensembl ties a consequence term to: the splice region, the
 donor region, the donor's fifth base and the polypyrimidine tract.
 
+**Short intron**: An intron of thirteen bases or fewer. Ensembl takes one for an artefact of a transcript's placement,
+calls it a frameshift intron and gives a change in it no splice term; weaver refuses such a change.
+
 **Flank**: The genome beyond a transcript's first or last base. A change within 5,000 bases of the transcript is
 upstream or downstream of it.
 

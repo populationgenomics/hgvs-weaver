@@ -28,10 +28,11 @@ needs no database.
   inside inserted bases, selenocysteine `TGA` not read as a stop, the declared CDS end as the reference stop; a change
   to the start codon gives `p.(Met1?)`, a deleted CDS `p.0?`.
 - **Consequence terms** for a `c.` or `n.` description on its transcript, in the Sequence Ontology terms Ensembl VEP
-  reports and in its order of severity: the coding terms from the same codon reading as the protein consequence, the
-  splice terms by Ensembl's windows, and the UTR, intron, non-coding, upstream and downstream terms from the position
-  written. A change whose terms depend on how the transcript is then spliced, or on an alignment gap, is refused with a
-  typed reason, not given a fallback term. [How they are read](docs/source/consequence_terms.md).
+  reports and in its order of severity. They are read from the change, so every spelling of it has one answer: the
+  coding terms from the same codon reading as the protein consequence, the splice terms by Ensembl's windows, and the
+  UTR, intron, non-coding, upstream and downstream terms from where the changed bases lie. A change whose terms depend
+  on how the transcript is then spliced, or on an alignment gap, is refused with a typed reason, not given a fallback
+  term. [How they are read](docs/source/consequence_terms.md).
 - **Normalisation** by the 3' rule, cyclic over repeats, with insertions that repeat their neighbours written as
   duplications and a delins reduced to the edit it is first; on a transcript nothing moves across an exon junction; the
   bases an edit states are written bare; intronic edits and uncertain positions are left as written. **Written bases and
@@ -309,8 +310,9 @@ Transcripts absent from the RefSeq annotation (LRG, superseded versions): 1,126 
 
 `weaver.cli.consequences` projects each description of the same sample to the genome, puts the genomic descriptions to
 Ensembl's public VEP server over its RefSeq transcripts, and compares the terms where Ensembl annotates the same
-transcript version. The server's answers are kept on disk as they came, so a rerun asks only what is missing; the first
-run makes about 500 requests and takes about forty minutes.
+transcript version. The server's answers are kept on disk as they came, in a directory named for the server's release,
+so a rerun asks only what that release has not answered, and `--kept 116` compares from the answers kept for release 116
+without asking anything. The first run makes about 500 requests and takes about forty minutes.
 
 ```sh
 uv run --group gate python -m weaver.cli.consequences \
@@ -324,9 +326,9 @@ Against Ensembl release 116, on the description's own transcript:
 |                           |  Substitutions   | Insertions, deletions, duplications, delins |
 | :------------------------ | :--------------: | :-----------------------------------------: |
 | Compared                  |      92,625      |                    5,799                    |
-| Refused by weaver         |        1         |                      2                      |
-| The same set of terms     | 92,623 (99.999%) |               5,495 (94.79%)                |
-| The same most severe term |  92,624 (100%)   |               5,509 (95.03%)                |
+| Refused by weaver         |        1         |                     18                      |
+| The same set of terms     | 92,623 (99.999%) |               5,479 (94.78%)                |
+| The same most severe term |  92,624 (100%)   |               5,495 (95.05%)                |
 
 Most of the differences are one recorded choice, a frameshift whose first changed residue is a stop being a
 `stop_gained` too. The comparison on every transcript Ensembl annotates, 1.2 million pairs that reach introns, UTRs and
