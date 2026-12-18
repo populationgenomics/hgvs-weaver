@@ -17,7 +17,7 @@ fn provider() -> Provider {
             "NC_0001.10",
             Strand::Plus,
             Some((10, 50)),
-            vec![exon((0, 100), (1000, 1100), Strand::Plus)],
+            vec![exon((0, 100), (1000, 1099), Strand::Plus)],
         ))
         .protein_for("NM_0001.3", "NP_0001.1")
 }

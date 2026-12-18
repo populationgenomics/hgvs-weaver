@@ -138,7 +138,7 @@ class MockMinusProvider:
                 {
                     "transcript_start": 0,
                     "transcript_end": 100,
-                    "reference_start": 1000,
+                    "reference_start": 1001,
                     "reference_end": 1100,
                     "alt_strand": -1,
                     "cigar": "100=",

@@ -2,20 +2,20 @@ mod support;
 
 use hgvs_weaver::data::Strand;
 use hgvs_weaver::*;
-use support::{exon, transcript, Provider};
+use support::{single_exon_transcript, Provider};
 
 /// `(transcript, sequence, CDS start index, CDS end index)`. Every transcript
-/// is one plus-strand exon whose alignment is marked minus, as the original
-/// fixture had it.
+/// is one plus-strand exon over its whole record, from genome index 1000 of
+/// `NC_0001.10`.
 const TRANSCRIPTS: &[(&str, &str, i32, i32)] = &[
     // Ten A's, then ATG AAA TAG (Met Lys *), then ATGC repeated.
-    ("NM_0001.1", "AAAAAAAAAAATGAAATAG", 10, 19),
-    ("NM_SHIFT_BUG", "CCATTTTTTT", 0, 30),
-    ("NM_PREMATURE_STOP", "ATGCAACAAGATGATTAA", 0, 18), // M Q Q D D * (18 bases)
-    ("NM_INFRAME_DEL", "ATGGCTGCATGCGATTAA", 0, 18),    // M A B C D * (18 bases)
-    ("NM_CTERM_SUBST", "ATGGCTGCATGCGATTAA", 0, 18),    // M A B C D *
-    ("NM_REPEAT_EXP", "ATGGCTGCTGCTTTTTAA", 0, 18),     // M A A A F *
-    ("NM_REPEAT_CON", "ATGGCAGCAGCAGCATTTTAA", 0, 21),  // M A A A A F *
+    ("NM_0001.1", "AAAAAAAAAAATGAAATAG", 10, 18),
+    ("NM_SHIFT_BUG", "CCATTTTTTT", 0, 9),
+    ("NM_PREMATURE_STOP", "ATGCAACAAGATGATTAA", 0, 17), // M Q Q D D * (18 bases)
+    ("NM_INFRAME_DEL", "ATGGCTGCATGCGATTAA", 0, 17),    // M A B C D * (18 bases)
+    ("NM_CTERM_SUBST", "ATGGCTGCATGCGATTAA", 0, 17),    // M A B C D *
+    ("NM_REPEAT_EXP", "ATGGCTGCTGCTTTTTAA", 0, 17),     // M A A A F *
+    ("NM_REPEAT_CON", "ATGGCAGCAGCAGCATTTTAA", 0, 20),  // M A A A A F *
 ];
 
 fn provider() -> Provider {
@@ -26,13 +26,17 @@ fn provider() -> Provider {
         } else {
             seq.to_string()
         };
-        provider = provider.sequence(ac, &seq).transcript(transcript(
-            ac,
-            "NC_0001.10",
-            Strand::Plus,
-            Some((cds_start, cds_end)),
-            vec![exon((0, 100), (1000, 1100), Strand::Minus)],
-        ));
+        provider = provider
+            .sequence(ac, &seq)
+            .transcript(single_exon_transcript(
+                ac,
+                "NC_0001.10",
+                1000,
+                Strand::Plus,
+                cds_start,
+                cds_end,
+                i32::try_from(seq.len()).unwrap(),
+            ));
     }
     provider
 }

@@ -328,7 +328,7 @@ impl ReferenceMismatchError {
     }
 }
 
-#[doc = "A description names a position its reference, accession, does not have.\n\nThe reference ends at the end of the genome for g. and m., of the transcript record for an exonic c., n. or r. position, of the protein for p., where a protein served without its stop has the stop one past its last residue. An insertion needs both its flanking bases, so one after the last base is outside too. An intronic offset counted from a base that is not the exon border its sign needs (+k from the last base of an exon, -k from the first), or one counting past the end of its intron, names no position of the transcript either. Each case is a subclass. Raised by every operation that reads the positions; Variant.validate answers False instead."]
+#[doc = "A description names a position its reference, accession, does not have.\n\nThe reference ends at the end of the genome for g. and m., of the transcript record for an exonic c., n. or r. position, of the protein for p., where a protein served without its stop has the stop one past its last residue. An insertion needs both its flanking bases, so one after the last base is outside too. An intronic offset counted from a base that is not the exon border its sign needs (+k from the last base of an exon, -k from the first), or one counting past the end of its intron, names no position of the transcript either, and nor does a position numbered or counted past the 32 bits a position is held in. Each case is a subclass. Raised by every operation that reads the positions; Variant.validate answers False instead."]
 #[pyclass(extends = HGVSError, subclass, weakref, module = "weaver._weaver")]
 pub struct PositionOutsideSequenceError {
     message: String,
@@ -425,6 +425,21 @@ impl OffsetPastIntronError {
             position,
             intron_length,
         })
+    }
+}
+
+#[doc = "A position past the end of any sequence.\n\nposition is the position as written (\"c.*2147483647\", \"c.*3+2147483647\"): its transcript index, or the genomic index its offset counts to, is past the 32 bits a position is held in."]
+#[pyclass(extends = PositionOutsideSequenceError, weakref, module = "weaver._weaver")]
+pub struct PositionPastAnySequenceError {
+    #[pyo3(get)]
+    position: String,
+}
+
+#[pymethods]
+impl PositionPastAnySequenceError {
+    #[new]
+    fn new(message: String, accession: String, position: String) -> PyClassInitializer<Self> {
+        position_outside(message, accession).add_subclass(PositionPastAnySequenceError { position })
     }
 }
 
@@ -549,6 +564,14 @@ fn py_error(e: &HgvsError, context: String) -> PyErr {
             accession.clone(),
             position.clone(),
             *intron_length,
+        )),
+        HgvsError::PositionPastAnySequence {
+            accession,
+            position,
+        } => PyErr::new::<PositionPastAnySequenceError, _>((
+            context + &e.to_string(),
+            accession.clone(),
+            position.clone(),
         )),
         HgvsError::Unplaced { accession } => {
             PyErr::new::<UnplacedError, _>((context + &e.to_string(), accession.clone()))
@@ -1453,7 +1476,7 @@ impl PyVariantMapper {
         }
     }
     #[pyo3(signature = (var_g, transcript_ac))]
-    #[doc = "Projects a genomic description (g.) onto a specific transcript as a coding description (c.).\n\nThe edit is re-read against the transcript: a written base the genome has\nbut the record does not becomes the record's base, and a change the record\nalready carries is written =; no change on the genome (g.123=) is the record's\nbase becoming the genome's where the two differ, and a duplication or\ninversion carries the genome's bases. An intronic position has no transcript base and\nis carried as given. A range whose ends lie in two exons is written over\nthe c. range that numbers the same bases, intron included: g.19_31dup\nover c.4, c.5, the intron and c.6 is c.4_6dup. Where the record's bases\nthere differ from the genome's, only a statement projects, as the\nrecord's correction.\n\nA cis allele of g. members, g.[a;b], projects member by member to a\ncis allele on the transcript, its members written in reverse on a\nminus-strand transcript. A member that fails raises CisMemberError,\nnaming the member and holding its own error as source.\n\nArgs:\n    var_g: The genomic Variant to project.\n    transcript_ac: The accession of the target transcript.\n\nReturns:\n    A new Variant object in 'c.' coordinates.\n\nRaises:\n    ValueError: If var_g is not a genomic description or a cis allele of them.\n    UnsupportedOperationError: If a range whose ends lie in two exons\n        changes bases where the record differs from the genome, or ends\n        on bases only one of them holds.\n        Also if the transcript is placed on no genome.\n    ValidationError: If var_g is on an accession the provider classifies as a protein, or\n        transcript_ac names a protein.\n    HGVSError: If projection fails due to data or alignment issues."]
+    #[doc = "Projects a genomic description (g.) onto a specific transcript as a coding description (c.).\n\nThe edit is re-read against the transcript: a written base the genome has\nbut the record does not becomes the record's base, and a change the record\nalready carries is written =; no change on the genome (g.123=) is the record's\nbase becoming the genome's where the two differ, and a duplication or\ninversion carries the genome's bases. An intronic position has no transcript base and\nis carried as given. A range whose ends lie in two exons is written over\nthe c. range that numbers the same bases, intron included: g.19_31dup\nover c.4, c.5, the intron and c.6 is c.4_6dup. Where the record's bases\nthere differ from the genome's, only a statement projects, as the\nrecord's correction.\n\nA cis allele of g. members, g.[a;b], projects member by member to a\ncis allele on the transcript, its members written in reverse on a\nminus-strand transcript. A member that fails raises CisMemberError,\nnaming the member and holding its own error as source.\n\nArgs:\n    var_g: The genomic Variant to project.\n    transcript_ac: The accession of the target transcript.\n\nReturns:\n    A new Variant object in 'c.' coordinates.\n\nRaises:\n    ValueError: If var_g is not a genomic description or a cis allele of them.\n    UnsupportedOperationError: If a range whose ends lie in two exons\n        changes bases where the record differs from the genome, or ends\n        on bases only one of them holds.\n        Also if the transcript is placed on no genome, or has no CDS: a\n        position on it is numbered in n., and g_to_n projects onto it.\n    ValidationError: If var_g is on an accession the provider classifies as a protein, or\n        transcript_ac names a protein.\n    HGVSError: If projection fails due to data or alignment issues."]
     fn g_to_c(&self, _py: Python, var_g: &PyVariant, transcript_ac: String) -> PyResult<PyVariant> {
         let mapper = self.mapper();
         let inner = match expect_genomic(&var_g.inner)? {
@@ -1468,8 +1491,24 @@ impl PyVariantMapper {
         Ok(PyVariant { inner })
     }
 
+    #[pyo3(signature = (var_g, transcript_ac))]
+    #[doc = "Projects a genomic description (g.) onto a specific transcript as a non-coding description (n.).\n\nThe positions are numbered from the transcript's first base, on a transcript\nwith a CDS or with none; the description is otherwise the one g_to_c writes,\nand n_to_g projects it back.\n\nA cis allele of g. members projects member by member, as g_to_c\nprojects one.\n\nArgs:\n    var_g: The genomic Variant to project.\n    transcript_ac: The accession of the target transcript.\n\nReturns:\n    A new Variant object in 'n.' coordinates.\n\nRaises:\n    ValueError: If var_g is not a genomic description or a cis allele of them.\n    UnsupportedOperationError: If a range whose ends lie in two exons\n        changes bases where the record differs from the genome, or ends\n        on bases only one of them holds.\n        Also if the transcript is placed on no genome.\n    ValidationError: If var_g is on an accession the provider classifies as a protein, or\n        transcript_ac names a protein.\n    HGVSError: If projection fails due to data or alignment issues."]
+    fn g_to_n(&self, _py: Python, var_g: &PyVariant, transcript_ac: String) -> PyResult<PyVariant> {
+        let mapper = self.mapper();
+        let inner = match expect_genomic(&var_g.inner)? {
+            OneOrCis::One(v) => mapper
+                .g_to_n(v, &transcript_ac)
+                .map(SequenceVariant::NonCoding),
+            OneOrCis::Cis(c) => mapper
+                .g_to_n_cis(c, &transcript_ac)
+                .map(SequenceVariant::CisPhased),
+        }
+        .map_err(map_hgvs_error)?;
+        Ok(PyVariant { inner })
+    }
+
     #[pyo3(signature = (var_g, searcher))]
-    #[doc = "Projects a genomic description (g.) onto every overlapping transcript the searcher finds.\n\nA cis allele of g. members gives a cis allele on each transcript\nevery member projects to, as g_to_c does.\n\nArgs:\n    var_g: The genomic Variant to project.\n    searcher: An object implementing the TranscriptSearch protocol.\n\nReturns:\n    A list of Variant objects in 'c.' coordinates.\n\nRaises:\n    ValueError: If var_g is not a genomic description or a cis allele of them.\n    UnsupportedOperationError: If the search names a transcript placed on no genome.\n    HGVSError: If projection fails due to data or alignment issues."]
+    #[doc = "Projects a genomic description (g.) onto every overlapping transcript the searcher finds.\n\nA transcript with no CDS has no description in c. and is left out;\ng_to_n projects onto one.\n\nA cis allele of g. members gives a cis allele on each transcript\nevery member projects to, as g_to_c does.\n\nArgs:\n    var_g: The genomic Variant to project.\n    searcher: An object implementing the TranscriptSearch protocol.\n\nReturns:\n    A list of Variant objects in 'c.' coordinates.\n\nRaises:\n    ValueError: If var_g is not a genomic description or a cis allele of them.\n    UnsupportedOperationError: If the search names a transcript placed on no genome.\n    HGVSError: If projection fails due to data or alignment issues."]
     fn g_to_c_all(
         &self,
         _py: Python,
@@ -1866,6 +1905,10 @@ fn _weaver(m: &Bound<'_, PyModule>) -> PyResult<()> {
         (
             "OffsetPastIntronError",
             m.py().get_type::<OffsetPastIntronError>(),
+        ),
+        (
+            "PositionPastAnySequenceError",
+            m.py().get_type::<PositionPastAnySequenceError>(),
         ),
         ("CisMemberError", m.py().get_type::<CisMemberError>()),
     ] {

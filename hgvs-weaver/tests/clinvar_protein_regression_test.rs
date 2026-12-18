@@ -545,7 +545,7 @@ fn test_regression_nm_001122606_1() {
         ac.to_string(),
         "CASP8",
         Some((TranscriptPos(180), TranscriptPos(1415))),
-        hgvs_weaver::data::Strand::Plus,
+        hgvs_weaver::data::Strand::Minus,
         "NC_000002.12",
         vec![
             ExonData::new(
@@ -648,7 +648,7 @@ fn test_regression_nm_000465_4() {
         ac.to_string(),
         "ABCA4",
         Some((TranscriptPos(114), TranscriptPos(2447))),
-        hgvs_weaver::data::Strand::Plus,
+        hgvs_weaver::data::Strand::Minus,
         "NC_000001.11",
         vec![
             ExonData::new(

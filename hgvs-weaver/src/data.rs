@@ -355,6 +355,30 @@ impl TranscriptData {
         })
     }
 
+    /// The CDS's first and last transcript index, inclusive; `None` for a
+    /// non-coding transcript.
+    ///
+    /// # Errors
+    ///
+    /// A [`HgvsError::ValidationError`] for a model that has one end of a
+    /// CDS without the other, or a CDS that ends before it starts.
+    pub fn cds(&self) -> Result<Option<(TranscriptPos, TranscriptPos)>, HgvsError> {
+        let malformed = |why: String| malformed(&self.ac, why);
+        match (self.cds_start_index, self.cds_end_index) {
+            (None, None) => Ok(None),
+            // The index after the CDS, `end + 1`, is a position too.
+            (Some(start), Some(end)) if 0 <= start.0 && start <= end && end.0 < i32::MAX => {
+                Ok(Some((start, end)))
+            }
+            (Some(start), Some(end)) => Err(malformed(format!(
+                "its CDS runs from the transcript index {} to {}",
+                start.0, end.0
+            ))),
+            (Some(_), None) => Err(malformed("its CDS has a start and no end".into())),
+            (None, Some(_)) => Err(malformed("its CDS has an end and no start".into())),
+        }
+    }
+
     /// The same model with the codon at `cds_start_index` read as `cds_start`.
     pub fn with_cds_start(self, cds_start: CdsStart) -> Self {
         TranscriptData { cds_start, ..self }
@@ -369,12 +393,35 @@ impl TranscriptData {
     }
 }
 
+/// The refusal of the transcript model of `ac`, which contradicts itself as
+/// `why` says.
+pub(crate) fn malformed(ac: &str, why: impl std::fmt::Display) -> HgvsError {
+    HgvsError::ValidationError(format!("{ac}: the transcript model is malformed: {why}"))
+}
+
 /// Interface for retrieving transcript and sequence data.
 pub trait DataProvider {
     /// The model of `transcript_ac`, placed on `reference_ac` where one is
-    /// given. A record placed on no genome is returned unplaced whatever
-    /// `reference_ac` is, so the caller is told the placement is missing
-    /// ([`HgvsError::Unplaced`]) rather than that the lookup failed.
+    /// given, and a [`HgvsError::DataProviderError`] where the transcript has
+    /// no placement there. A provider that is asked for the model on a named
+    /// sequence returns a model whose `reference_accession` is that name
+    /// exactly as it was asked, or fails. The two are compared as written:
+    /// asked for `NC_X` or `chr1`, a model that names `NC_X.1` is a model on
+    /// another sequence, and the operation that asked refuses it with a
+    /// `DataProviderError`. A record placed on no genome is returned unplaced
+    /// whatever `reference_ac` is, so the caller is told the placement is
+    /// missing ([`HgvsError::Unplaced`]) rather than that the lookup failed.
+    ///
+    /// The exons of a placed model are in one order on the genome and on the
+    /// transcript. Taken along the genome in the direction of the strand,
+    /// the first exon starts at transcript index 0 and each later exon starts
+    /// at the index where the exon before it ends, and no two exons share a
+    /// genome base. The alignment of an exon spans exactly the exon's bases:
+    /// the genome bases from `reference_start` to `reference_end` and the
+    /// transcript bases from `transcript_start` to `transcript_end`. Bases
+    /// clipped from an end of the alignment are transcript bases too, and are
+    /// written as an insertion (`I`). A model that breaks one of these rules
+    /// is refused when its positions are first needed.
     fn get_transcript(
         &self,
         transcript_ac: &str,

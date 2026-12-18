@@ -1,7 +1,7 @@
 mod support;
 
-use hgvs_weaver::coords::SequenceVariant;
-use hgvs_weaver::data::Strand;
+use hgvs_weaver::coords::{SequenceVariant, TranscriptPos};
+use hgvs_weaver::data::{Strand, TranscriptData};
 use hgvs_weaver::error::HgvsError;
 use hgvs_weaver::mapper::VariantMapper;
 use support::{exon, transcript, Provider};
@@ -26,7 +26,7 @@ fn regression_provider() -> Provider {
                 "NC_TEST",
                 Strand::Plus,
                 Some((0, 2000)),
-                vec![exon((0, 2000), (1000, 3000), Strand::Plus)],
+                vec![exon((0, 2000), (1000, 2999), Strand::Plus)],
             ))
             .protein_for(ac, np);
     }
@@ -85,12 +85,10 @@ fn test_regression_delins_stop() -> Result<(), HgvsError> {
 fn repeat_provider() -> Provider {
     Provider::new()
         .sequence("NM_001.1", "ATGCAGCAGCAGTAG")
-        .transcript(transcript(
+        .transcript(TranscriptData::unplaced(
             "NM_001.1",
-            "NC_001.1",
-            Strand::Plus,
-            Some((0, 14)),
-            vec![],
+            "TEST",
+            Some((TranscriptPos(0), TranscriptPos(14))),
         ))
         .protein_for("NM_001.1", "NP_001.1")
 }
@@ -122,7 +120,7 @@ fn delins_mismatch_provider() -> Provider {
             "NC_000001.11",
             Strand::Plus,
             Some((0, 4500)),
-            vec![exon((0, 5000), (0, 5000), Strand::Plus)],
+            vec![exon((0, 5000), (0, 4999), Strand::Plus)],
         ))
         .protein_for("NM_001008844.3", "NP_001008844.1")
 }

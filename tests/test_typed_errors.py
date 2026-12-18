@@ -93,6 +93,43 @@ def test_an_offset_past_its_intron_carries_the_introns_length(mapper: weaver.Var
     assert (error.accession, error.position, error.intron_length) == ("NM_T.1", "c.5+6", 5)
 
 
+def test_a_position_past_any_sequence_carries_the_position_as_written(mapper: weaver.VariantMapper) -> None:
+    with pytest.raises(weaver.PositionOutsideSequenceError) as raised:
+        mapper.c_to_g(weaver.parse("NM_T.1:c.*2147483647del"))
+
+    error = raised.value
+    assert isinstance(error, weaver.PositionPastAnySequenceError)
+    assert (error.accession, error.position) == ("NM_T.1", "c.*2147483647")
+
+
+class UnreadAlignmentProvider(Provider):
+    """NM_T.1 with a second exon whose alignment ends with a letter that is no CIGAR operation."""
+
+    def get_transcript(self, ac: str, _ref: str | None) -> dict[str, typing.Any]:
+        record = super().get_transcript(ac, _ref)
+        record["exons"][1]["cigar"] = "7=2Q"
+        return record
+
+
+def test_an_exon_alignment_that_is_no_cigar_string_is_a_cigar_error() -> None:
+    mapper = weaver.VariantMapper(UnreadAlignmentProvider())
+    with pytest.raises(weaver.CigarError, match="'Q', which is not one of the operations"):
+        mapper.c_to_g(weaver.parse("NM_T.1:c.6G>A"))
+
+
+class ScaffoldProvider(Provider):
+    """NT_T.1, a scaffold with NC_T.1's bases, on which NM_T.1 has no placement; the provider answers with NC_T.1's."""
+
+    def get_seq(self, ac: str, start: int, end: int | None, _kind: str) -> str:
+        return super().get_seq("NC_T.1" if ac == "NT_T.1" else ac, start, end, _kind)
+
+
+def test_a_placement_on_another_genome_than_the_one_named_is_a_data_provider_error() -> None:
+    mapper = weaver.VariantMapper(ScaffoldProvider())
+    with pytest.raises(weaver.DataProviderError, match=r"on NT_T\.1, the provider gave its placement on NC_T\.1"):
+        mapper.c_to_g(weaver.parse("NM_T.1:c.6G>A"), "NT_T.1")
+
+
 def test_a_projection_of_an_unplaced_record_carries_its_accession(mapper: weaver.VariantMapper) -> None:
     with pytest.raises(weaver.UnsupportedOperationError) as raised:
         mapper.c_to_g(weaver.parse("NM_U.1:c.4A>G"))

@@ -937,9 +937,15 @@ fn a_statement_across_the_junction_over_a_genome_base_the_record_lacks_deletes_i
 
 #[test]
 fn a_genomic_statement_over_the_intron_and_a_base_the_record_lacks_inserts_it() {
+    let SequenceVariant::Genomic(g) = parse("NC_J.1:g.18_31=") else {
+        panic!("not g.");
+    };
     assert_eq!(
-        on_transcript(&plus(), "NC_J.1:g.18_31=", "NR_JDEL.1"),
-        "NR_JDEL.1:c.5_6insA"
+        VariantMapper::new(&plus())
+            .g_to_n(&g, "NR_JDEL.1")
+            .unwrap()
+            .to_string(),
+        "NR_JDEL.1:n.5_6insA"
     );
 }
 

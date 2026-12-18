@@ -140,6 +140,11 @@ pub enum HgvsError {
         position: String,
         intron_length: usize,
     },
+    /// A position past the end of any sequence: the transcript `accession`
+    /// has no position `position`, written as given (`c.*2147483647`,
+    /// `c.*3+2147483647`), since its transcript index, or the genomic index
+    /// its offset counts to, is past the 32 bits a position is held in.
+    PositionPastAnySequence { accession: String, position: String },
     /// An accession read as one kind of sequence, `read_as`, that its
     /// provider says is the other, `kind`: a `p.` description on a
     /// transcript, a `c.` one on a protein, a genome given as the protein to
@@ -262,6 +267,14 @@ impl fmt::Display for HgvsError {
                 f,
                 "Offset past its intron: {accession}:{position} counts past the end of an intron of \
                  {intron_length} bases"
+            ),
+            HgvsError::PositionPastAnySequence {
+                accession,
+                position,
+            } => write!(
+                f,
+                "Position outside the sequence: {accession}:{position} is past the end of any \
+                 sequence"
             ),
             HgvsError::WrongReferenceKind {
                 accession,

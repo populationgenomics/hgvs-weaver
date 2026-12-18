@@ -211,6 +211,7 @@ Variation Representation Specification 2.0.1.
 | [Intronic positions are carried as given](#intronic-positions-are-carried-as-given)                                                                                                     |                               🟡 **differs**                               |          –           |                 –                  |          –          |
 | [An intronic offset counts from an exon border](#an-intronic-offset-counts-from-an-exon-border)                                                                                         |             🟡 agrees; **differs** on the transcript's flanks              |          –           |                 –                  |          –          |
 | [Mitochondrial and RNA descriptions share the DNA machinery](#mitochondrial-and-rna-descriptions-share-the-dna-machinery)                                                               |                        🟢 agrees; silent on `r.(?)`                        |          –           |             🟡 differs             |          –          |
+| [A transcript with no CDS has no `c.` description](#a-transcript-with-no-cds-has-no-c-description)                                                                                      |                                 🟢 agrees                                  |      🟢 agrees       |                 –                  |          –          |
 | [The whole transcript unchanged is a statement, not a change](#the-whole-transcript-unchanged-is-a-statement-not-a-change)                                                              |                  🟢 agrees; silent on what `c.=` implies                   |      🟡 differs      |                 –                  |          –          |
 | [A cis allele projects member by member](#a-cis-allele-projects-member-by-member)                                                                                                       |                    🟢 agrees; silent on the duplication                    |          –           |                 –                  |          –          |
 | [Shift 3', cyclically over repeats](#shift-3-cyclically-over-repeats)                                                                                                                   |  🟡 agrees; **differs** at exon/intron borders and for a projected repeat  |      🟢 agrees       |             🟢 agrees              |      🟢 agrees      |
@@ -268,6 +269,8 @@ Variation Representation Specification 2.0.1.
 | [A number too large to hold is refused when parsed](#a-number-too-large-to-hold-is-refused-when-parsed)                                                                                 |                                     –                                      |          –           |                 –                  |          –          |
 | [A range past the end of a sequence returns the bases that exist](#a-range-past-the-end-of-a-sequence-returns-the-bases-that-exist)                                                     |                                     –                                      |          –           |                 –                  |          –          |
 | [Interval methods are half-open and 0-based](#interval-methods-are-half-open-and-0-based)                                                                                               |                       🟢 agrees; silent on intervals                       |          –           |                 –                  |          –          |
+| [A placement is on the genome that was asked for](#a-placement-is-on-the-genome-that-was-asked-for)                                                                                     |                                     –                                      |          –           |                 –                  |          –          |
+| [A transcript model that contradicts itself is refused](#a-transcript-model-that-contradicts-itself-is-refused)                                                                         |                                     –                                      |          –           |                 –                  |          –          |
 | [A mapper keeps its cache](#a-mapper-keeps-its-cache)                                                                                                                                   |                                     –                                      |          –           |                 –                  |          –          |
 | [Refget is its own seam](#refget-is-its-own-seam)                                                                                                                                       |                       🟢 agrees; silent on the seam                        |          –           |                 –                  |          –          |
 
@@ -1015,6 +1018,60 @@ is the same as itself and different from `r.?`, alone or among the members of a 
 `::r_follows_the_dna_is_its_one_member_cis_allele`, `::a_dict_for_r_follows_the_dna_names_its_statement`,
 `::a_dict_for_r_unknown_marked_predicted_is_refused`, `::a_dict_for_a_special_unknown_marked_predicted_is_refused`;
 `tests/test_statements.py::test_a_dict_names_r_follows_the_dna_as_its_own_statement_not_a_prediction`.
+
+</details>
+
+______________________________________________________________________
+
+### A transcript with no CDS has no `c.` description
+
+> **`g_to_c` projects onto a transcript with a CDS. One with no CDS is an `UnsupportedOperation` that names `g_to_n`,
+> which writes the projection in `n.`, numbered from the transcript's first base, on any placed transcript, with a CDS
+> or with none. `n_to_g` projects it back. `g_to_c_all` leaves a transcript with no CDS out.**
+
+A `c.` position is counted from the first base of a CDS, so a transcript with none has no base for it to be counted
+from. `g_to_c` used to answer on such a transcript with the positions counted from the transcript's first base under the
+letter `c`, `NR_X.1:c.11del` for the eleventh base. weaver refuses that description when it reads it, so what it wrote
+did not read back, and on a coding transcript the same text names another base.
+
+The two operations follow `r_to_c` and `r_to_n`
+([Mitochondrial and RNA descriptions share the DNA machinery](#mitochondrial-and-rna-descriptions-share-the-dna-machinery)):
+each writes one coordinate system, and the one that cannot write its own says which can. `g_to_n` does not refuse a
+transcript with a CDS, because `n.` numbers every transcript and `n_to_g` reads such a description. A cis allele of `g.`
+members projects through either operation, member by member.
+
+**Example** (`NM_X.1` is 20 bases, two exons of ten at `g.11_20` and `g.31_40`, with its CDS from its fourth base;
+`NR_X.1` is the same record with no CDS):
+
+| Input                                           |     | Output                   | Note                         |
+| :---------------------------------------------- | :-: | :----------------------- | :--------------------------- |
+| `g_to_c   NC_X.1:g.31del` onto `NM_X.1`         | `→` | `NM_X.1:c.8del`          |                              |
+| `g_to_c   NC_X.1:g.31del` onto `NR_X.1`         | `→` | `UnsupportedOperation`   | not `NR_X.1:c.11del`         |
+| `g_to_n   NC_X.1:g.31del` onto `NR_X.1`         | `→` | `NR_X.1:n.11del`         |                              |
+| `g_to_n   NC_X.1:g.31del` onto `NM_X.1`         | `→` | `NM_X.1:n.11del`         | the base `c.8`               |
+| `g_to_n   NC_X.1:g.21del` onto `NR_X.1`         | `→` | `NR_X.1:n.10+1del`       | the first base of the intron |
+| `g_to_n   NC_X.1:g.[31del;35C>T]` onto `NR_X.1` | `→` | `NR_X.1:n.[11del;15C>T]` |                              |
+| `g_to_c_all NC_X.1:g.31del`                     | `→` | `NM_X.1:c.8del`          | `NR_X.1` is left out         |
+
+- **Agrees:** biocommons (code read): its `g_to_c` raises on a transcript with no CDS ("cannot map to c. coordinate"),
+  and it has a `g_to_n`.
+- *Not checked:* VariantValidator and ClinVar.
+- **Spec (agrees):** [reference sequences](https://hgvs-nomenclature.org/stable/background/refseq/): `c.` is a "coding
+  DNA reference sequence (based on a protein coding transcript)".
+
+<details>
+<summary><strong>Tests asserting this choice (15)</strong></summary>
+
+`genomic_to_noncoding_test::g_to_c_refuses_a_transcript_with_no_cds`,
+`::g_to_c_refuses_a_cis_allele_on_a_transcript_with_no_cds`, `::g_to_c_all_lists_the_coding_transcripts_alone`,
+`::g_to_c_all_with_no_coding_transcript_in_the_region_names_g_to_n`,
+`::g_to_n_numbers_a_noncoding_transcript_from_its_first_base`,
+`::g_to_n_numbers_a_coding_transcript_from_its_first_base`, `::g_to_n_counts_an_intronic_position_from_the_exon_border`,
+`::g_to_n_states_the_bases_of_a_substitution`, `::n_to_g_projects_back_what_g_to_n_writes`,
+`::g_to_n_projects_a_cis_allele_member_by_member`;
+`tests/test_genomic_to_noncoding.py::test_g_to_c_refuses_a_transcript_with_no_cds_and_names_g_to_n`,
+`::test_g_to_n_writes_a_noncoding_description`, `::test_g_to_n_numbers_a_coding_transcript_from_its_first_base`,
+`::test_g_to_n_projects_a_cis_allele`, `::test_g_to_n_refuses_a_description_that_is_not_genomic`.
 
 </details>
 
@@ -5606,21 +5663,35 @@ is held to the same line: a deletion length or range past what an index can hold
 past the end of its sequence, and a VRS coordinate no g. position can number (an end at interbase 0, one past
 `g.2147483647`) are each a `ValidationError`.
 
-**Example:**
+A number that parses can still leave the range once it is added to the start of the CDS or to the end of an exon. The
+sum is checked, so no index that wrapped round is read in its place. Such a position is past the end of any sequence,
+and it is refused as a smaller position past the end of its sequence is
+([A position past the end of its sequence is an error](#a-position-past-the-end-of-its-sequence-is-an-error)): with a
+`PositionOutsideSequenceError`, for which `validate` answers false. Its subclass is `PositionPastAnySequenceError`
+(`PositionPastAnySequence` in the core), which names the position as the description writes it, `c.*2147483647` or
+`r.*3+2147483647`, since weaver cannot hold the index it would have. The most negative offset is past the end of its
+intron, as every offset that large is
+([An intronic offset counts from an exon border](#an-intronic-offset-counts-from-an-exon-border)).
 
-| Input                                         |     | Output       | Note                                  |
-| :-------------------------------------------- | :-: | :----------- | :------------------------------------ |
-| `NM_W.1:c.99999999999A>G`                     | `→` | `ParseError` | a position is held in 32 bits, signed |
-| `NM_W.1:c.10_12CAG[99999999999]`              | `→` | `ParseError` |                                       |
-| `NC_W.1:g.10_11insN[99999999999999999999999]` | `→` | `ParseError` |                                       |
-| `NP_W.1:p.Arg97ProfsTer4294967296`            | `→` | `ParseError` | a stop distance is held in 32 bits    |
-| `NP_W.1:p.(Gln18)5[(6_7)]`                    | `→` | `ParseError` | was read as `p.(Gln18)[(5_6)]`        |
+**Example** (`NM_P.1` has its CDS from its fourth base, and a first intron of ten bases before `c.8`):
+
+| Input                                         |     | Output                         | Note                                  |
+| :-------------------------------------------- | :-: | :----------------------------- | :------------------------------------ |
+| `NM_W.1:c.99999999999A>G`                     | `→` | `ParseError`                   | a position is held in 32 bits, signed |
+| `NM_W.1:c.10_12CAG[99999999999]`              | `→` | `ParseError`                   |                                       |
+| `NC_W.1:g.10_11insN[99999999999999999999999]` | `→` | `ParseError`                   |                                       |
+| `NP_W.1:p.Arg97ProfsTer4294967296`            | `→` | `ParseError`                   | a stop distance is held in 32 bits    |
+| `NP_W.1:p.(Gln18)5[(6_7)]`                    | `→` | `ParseError`                   | was read as `p.(Gln18)[(5_6)]`        |
+| `c_to_g   NM_P.1:c.2147483647del`             | `→` | `PositionPastAnySequenceError` | the transcript index 2147483649       |
+| `c_to_g   NM_P.1:c.*3+2147483647del`          | `→` | `PositionPastAnySequenceError` | past a genomic position of 32 bits    |
+| `validate` `NM_P.1:c.2147483647del`           | `→` | `false`                        | as for `c.2147483640del`              |
+| `validate` `NM_P.1:c.8-2147483648del`         | `→` | `false`                        | past its intron                       |
 
 - **Spec (silent):** HGVS sets no bound on a number.
 - *Not checked:* biocommons, VariantValidator and ClinVar.
 
 <details>
-<summary><strong>Tests asserting this choice (27)</strong></summary>
+<summary><strong>Tests asserting this choice (40)</strong></summary>
 
 `src/parser.rs::tests::a_genomic_position_past_i32`, `::a_residue_number_past_i32`, `::a_transcript_position_past_i32`,
 `::an_intronic_offset_past_i32`, `::a_repeat_count_past_i32`, `::a_repeat_range_end_past_i32`,
@@ -5632,7 +5703,20 @@ past the end of its sequence, and a VRS coordinate no g. position can number (an
 `::a_vrs_deletion_ending_at_interbase_zero_is_refused`,
 `::a_vrs_deletion_whose_end_range_starts_at_interbase_zero_is_refused`, `::a_copy_number_at_the_last_u32`,
 `::a_copy_number_past_i32`, `::a_copy_number_past_u32`, `::a_deletion_range_from_the_last_index`,
-`::a_length_expression_at_the_last_index`, `::a_copy_number_at_the_last_g_position_keeps_it`.
+`::a_length_expression_at_the_last_index`, `::a_copy_number_at_the_last_g_position_keeps_it`;
+`position_past_any_sequence_test::c_to_g_refuses_a_coding_position_whose_index_is_past_any_sequence`,
+`::c_to_g_refuses_a_position_after_the_stop_whose_index_is_past_any_sequence`,
+`::c_to_g_refuses_an_offset_downstream_of_the_last_base_past_any_sequence`,
+`::c_to_g_refuses_an_offset_upstream_of_the_first_base_past_any_sequence_on_the_minus_strand`,
+`::r_to_g_names_an_offset_past_any_sequence_as_the_rna_description_writes_it`,
+`::validate_answers_false_for_a_coding_position_whose_index_is_past_any_sequence`,
+`::validate_answers_false_for_an_offset_past_any_sequence`,
+`::c_to_g_refuses_the_most_negative_offset_as_past_the_end_of_its_intron`,
+`::validate_answers_false_for_the_most_negative_offset`,
+`::g_to_n_refuses_a_genomic_index_further_from_every_exon_than_an_offset_counts`,
+`::n_to_c_refuses_a_transcript_index_before_any_position_the_cds_numbers`,
+`::n_to_g_refuses_an_offset_from_the_last_index_32_bits_hold_as_past_the_transcript`;
+`tests/test_typed_errors.py::test_a_position_past_any_sequence_carries_the_position_as_written`.
 
 </details>
 
@@ -5689,6 +5773,136 @@ ______________________________________________________________________
 `transcript_coordinates_round_trip` and `intron_offsets_agree_from_either_exon` (properties);
 `transcript_coordinates_test::spdi_interval_honours_cds_end_anchor`, `::spdi_interval_honours_non_zero_cds_start`,
 `::spdi_interval_on_minus_strand`.
+
+</details>
+
+______________________________________________________________________
+
+### A placement is on the genome that was asked for
+
+> **A projection between a transcript and a genome goes through the transcript's placement on that genome: the one a
+> `g.` description is written on, or the one the caller names. `get_transcript`, asked for the placement on a genome,
+> returns it or raises. A model placed on another sequence is a `DataProviderError` from `g_to_c`, `g_to_n`, `c_to_g`,
+> `n_to_g` and `r_to_g`, for one description and for a cis allele.**
+
+An assembly can hold the bases of one gene on more than one sequence: a chromosome, an alternate locus, an unlocalised
+or unplaced scaffold. A provider that answered with the chromosome's placement whichever sequence it was asked for had a
+description on the scaffold counted along the chromosome's exons. A written base usually caught it as a
+`ReferenceMismatchError`. A deletion writes none, and a base can be the same by chance, and then a description of
+another place came back without an error. weaver does not relate two placements of one transcript
+([`PRODUCT.md`](../PRODUCT.md)), so the only answer on a sequence with no placement is that there is none.
+
+The error is the one a provider raises itself when it holds no placement on the genome named, as `weaver.refseq` and
+hgvs-weaver-data do, so a caller sees one class whichever side noticed. The two accessions are compared as written, so a
+provider that is asked for `NC_X` or `chr1` and answers with a model that names `NC_X.1` is refused too. Which names are
+one sequence is the provider's knowledge, and weaver holds no table of them, so the provider answers with the name it
+was asked or fails. A record placed on no genome is still returned unplaced, and is refused as that
+([A record with no genome placement is one stretch](#a-record-with-no-genome-placement-is-one-stretch)).
+
+**Example** (`NM_X.1` is placed on `NC_X.1` alone; `NT_X.1` is a scaffold with the same bases; the provider answers with
+the one placement it holds):
+
+| Input                                   |     | Output              | Note                 |
+| :-------------------------------------- | :-: | :------------------ | :------------------- |
+| `g_to_c   NC_X.1:g.31del` onto `NM_X.1` | `→` | `NM_X.1:c.8del`     |                      |
+| `g_to_c   NT_X.1:g.31del` onto `NM_X.1` | `→` | `DataProviderError` | not `NM_X.1:c.8del`  |
+| `c_to_g   NM_X.1:c.8del` onto `NC_X.1`  | `→` | `NC_X.1:g.31del`    |                      |
+| `c_to_g   NM_X.1:c.8del` onto `NT_X.1`  | `→` | `DataProviderError` | not `NT_X.1:g.31del` |
+
+- **Spec (silent):** none; weaver's own interface.
+
+<details>
+<summary><strong>Tests asserting this choice (10)</strong></summary>
+
+`placement_on_named_genome_test::g_to_c_projects_a_description_on_the_genome_the_transcript_is_placed_on`,
+`::g_to_c_refuses_a_description_on_a_scaffold_the_transcript_is_not_placed_on`,
+`::g_to_n_refuses_a_description_on_a_scaffold_the_transcript_is_not_placed_on`,
+`::g_to_c_refuses_a_cis_allele_on_a_scaffold_the_transcript_is_not_placed_on`,
+`::c_to_g_refuses_a_named_genome_the_transcript_is_not_placed_on`,
+`::n_to_g_refuses_a_named_genome_the_transcript_is_not_placed_on`,
+`::r_to_g_refuses_a_named_genome_the_transcript_is_not_placed_on`,
+`::c_to_g_projects_onto_the_named_genome_the_transcript_is_placed_on`,
+`::c_to_g_refuses_another_name_of_the_genome_the_transcript_is_placed_on`;
+`tests/test_typed_errors.py::test_a_placement_on_another_genome_than_the_one_named_is_a_data_provider_error`.
+
+</details>
+
+______________________________________________________________________
+
+### A transcript model that contradicts itself is refused
+
+> **A transcript model whose parts disagree is a `ValidationError` that names the transcript and the contradiction, from
+> every operation that numbers a position on it: a CDS with one end, or one that ends before it starts; a placement with
+> no exon; an exon whose genomic span runs backwards, that lies on the other strand from its placement, that shares a
+> genome base with another exon, whose alignment covers more or fewer genome bases than its span, or whose transcript
+> indices are not the ones its alignment and the exons before it give. A CDS that ends past the record's last base is
+> refused where the protein is predicted. An exon alignment that is not a CIGAR string of the operations `=`, `M`, `X`,
+> `I`, `D` and `N` is a `CigarError`.**
+
+A model states some facts twice: the strand on the placement and on each exon, and an exon's length as its genomic span,
+as its transcript indices and in its alignment. weaver reads each fact from one of the two places, so a model in which
+they disagree was read without a word about the other. A CDS declared from index 9 to index 3 numbered `c.3` as `c.*8`,
+and its protein consequence took a length below zero; an exon declared on the other strand projected to the complement
+of its bases. Each answer is what the model says in one place and contradicts what it says in another, which is a guess
+about which place is wrong.
+
+The check is made once, when a transcript's positions are first needed, so no operation carries its own. The length of
+the record is not part of the model, so the CDS end is held against the record's sequence where it is read to predict
+the protein, and a transcript position past the last exon is refused as any position outside every exon is
+([A position outside every exon is an error](#a-position-outside-every-exon-is-an-error)). A record that no genome
+places is written with no placement, and a placement with no exon is refused.
+
+An exon whose genomic end is written as the index after its last base, where the contract has the last index
+([Interval methods are half-open and 0-based](#interval-methods-are-half-open-and-0-based)), is found by its alignment,
+which covers one base fewer than the span. Read as written, the base after the exon projected to a transcript index the
+exon does not have.
+
+An alignment is read as biocommons reads one, with a count that may be left out and is then 1, and no more loosely: a
+letter that is no operation, a count of 0 and a count with no operation after it were each skipped, so a string cut
+short or mistyped aligned the exon as if it were whole. A clipped end is written as `I`, the operation that takes up
+transcript bases
+([A transcript base the genome lacks projects as an insertion](#a-transcript-base-the-genome-lacks-projects-as-an-insertion)),
+so `S`, `H` and `P` are refused with the other letters.
+
+**Example** (`NM_X.1` is 20 bases, two exons of ten on the plus strand at `g.11_20` and `g.31_40`, with its CDS at the
+transcript indices 3 to 17):
+
+| Input                                                         |     | Output            | Note                           |
+| :------------------------------------------------------------ | :-: | :---------------- | :----------------------------- |
+| `c_to_g   NM_X.1:c.8del`                                      | `→` | `NC_X.1:g.31del`  | the model as described         |
+| `normalize` `NM_X.1:c.3dup`, CDS declared from 9 to 3         | `→` | `ValidationError` | not `c.*8dup`                  |
+| `c_to_p   NM_X.1:c.3dup`, CDS declared from 3 to 20           | `→` | `ValidationError` | index 20 is past the last base |
+| `c_to_g   NM_X.1:c.8del`, exon 2 declared on the minus strand | `→` | `ValidationError` | not `g.40del`                  |
+| `c_to_g   NM_X.1:c.8del`, exon 2 declared at `g.20_29`        | `→` | `ValidationError` | `g.20` is exon 1's last base   |
+| `c_to_g   NM_X.1:c.8del`, exon 2 declared as indices 10 to 21 | `→` | `ValidationError` | its alignment has ten bases    |
+| `g_to_c   NC_X.1:g.31del`, placement with no exon             | `→` | `ValidationError` |                                |
+| `c_to_g   NM_X.1:c.8del`, exon 2 aligned by `9=`              | `→` | `ValidationError` | its span has ten genome bases  |
+| `c_to_g   NM_X.1:c.8del`, exon 2 aligned by `10=5Q`           | `→` | `CigarError`      | `Q` is no operation            |
+| `c_to_g   NM_X.1:c.8del`, exon 2 aligned by `10=5`            | `→` | `CigarError`      | a count with no operation      |
+| `c_to_g   NM_X.1:c.8del`, exon 2 aligned by `0I10=`           | `→` | `CigarError`      | an operation of no bases       |
+| `c_to_g   NM_X.1:c.8del`, exon 2 aligned by `9==`             | `→` | `NC_X.1:g.31del`  | the second `=` is one base     |
+
+- **Spec (silent):** none; weaver's own interface.
+
+<details>
+<summary><strong>Tests asserting this choice (22)</strong></summary>
+
+`malformed_transcript_model_test::the_well_formed_model_projects`, `::c_to_p_refuses_a_cds_that_ends_before_it_starts`,
+`::normalize_refuses_a_cds_that_ends_before_it_starts`,
+`::c_to_p_refuses_a_cds_that_ends_past_the_last_base_of_the_record`, `::c_to_g_refuses_a_cds_with_a_start_and_no_end`,
+`::c_to_g_refuses_an_exon_whose_genomic_span_runs_backwards`,
+`::c_to_g_refuses_an_exon_on_the_other_strand_from_its_placement`, `::c_to_g_refuses_exons_that_share_a_genome_base`,
+`::c_to_g_refuses_exons_whose_transcript_order_is_not_their_genomic_order`,
+`::c_to_g_refuses_an_exon_declared_longer_than_its_alignment`, `::g_to_c_refuses_a_placement_with_no_exon`;
+`malformed_exon_alignment_test::an_exon_alignment_of_matches_projects`, `::an_operation_with_no_count_is_one_base`,
+`::c_to_g_refuses_an_exon_alignment_with_a_letter_that_is_no_operation`,
+`::c_to_g_refuses_an_exon_alignment_with_a_soft_clip`,
+`::c_to_g_refuses_an_exon_alignment_with_an_operation_of_no_bases`,
+`::c_to_g_refuses_an_exon_alignment_that_ends_with_a_count`,
+`::c_to_g_refuses_an_exon_alignment_that_covers_fewer_genome_bases_than_the_span`,
+`::c_to_g_refuses_an_exon_alignment_that_covers_more_genome_bases_than_the_span`;
+`src/cigar.rs::tests::a_string_that_is_not_a_cigar_is_refused`, `::the_longest_alignment_a_position_counts_is_read`;
+`tests/test_typed_errors.py::test_an_exon_alignment_that_is_no_cigar_string_is_a_cigar_error`.
 
 </details>
 

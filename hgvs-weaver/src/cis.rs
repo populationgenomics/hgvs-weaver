@@ -193,22 +193,62 @@ impl VariantMapper<'_> {
         transcript_ac: &str,
     ) -> Result<CisPhasedVariant, HgvsError> {
         expect_system(cis, "g", "g_to_c")?;
+        let transcript = self.transcript(
+            (
+                transcript_ac,
+                crate::mapper::ReadAs::Nucleotide("the transcript g_to_c projects onto"),
+            ),
+            Some((&cis.ac, crate::mapper::ReadAs::Description("g"))),
+        )?;
+        if transcript.cds()?.is_none() {
+            return Err(crate::mapper::no_coding_description(
+                transcript_ac,
+                "g_to_n",
+            ));
+        }
+        let strand = transcript.placed()?.strand;
+        self.cis_g_to_tx(cis, strand, SV::Coding, |g| self.g_to_c(g, transcript_ac))
+    }
+
+    /// Projects a cis allele of `g.` members to `transcript_ac`, member
+    /// by member as [`g_to_n`](Self::g_to_n) projects one.
+    pub fn g_to_n_cis(
+        &self,
+        cis: &CisPhasedVariant,
+        transcript_ac: &str,
+    ) -> Result<CisPhasedVariant, HgvsError> {
+        expect_system(cis, "g", "g_to_n")?;
         let strand = self
             .transcript(
                 (
                     transcript_ac,
-                    crate::mapper::ReadAs::Nucleotide("the transcript g_to_c projects onto"),
+                    crate::mapper::ReadAs::Nucleotide("the transcript g_to_n projects onto"),
                 ),
                 Some((&cis.ac, crate::mapper::ReadAs::Description("g"))),
             )?
             .placed()?
             .strand;
+        self.cis_g_to_tx(cis, strand, SV::NonCoding, |g| {
+            self.g_to_n(g, transcript_ac)
+        })
+    }
+
+    /// The members of `cis`, an allele of `g.` members, each written on a
+    /// transcript of `strand` by `project`, in the transcript's order, as
+    /// members of the coordinate system `member` wraps.
+    fn cis_g_to_tx<V: crate::structs::TranscriptVariant>(
+        &self,
+        cis: &CisPhasedVariant,
+        strand: Strand,
+        member: fn(V) -> SV,
+        project: impl Fn(&GVariant) -> Result<V, HgvsError>,
+    ) -> Result<CisPhasedVariant, HgvsError> {
         let mut genomic: Vec<GVariant> = project_members(cis, |m| match m {
             SV::Genomic(g) => Ok(g.clone()),
             other => Err(wrong_member(other, "g")),
         })?;
         let mut projected = project_members(cis, |m| match m {
-            SV::Genomic(g) => self.g_to_c(g, transcript_ac),
+            SV::Genomic(g) => project(g),
             other => Err(wrong_member(other, "g")),
         })?;
         if strand == Strand::Minus {
@@ -216,16 +256,16 @@ impl VariantMapper<'_> {
             let candidates: Vec<bool> = genomic
                 .iter()
                 .zip(&projected)
-                .map(|(g, c)| is_dup(&g.posedit.edit) && is_dup(&c.posedit.edit))
+                .map(|(g, on_transcript)| {
+                    is_dup(&g.posedit.edit) && is_dup(&on_transcript.posedit().edit)
+                })
                 .collect();
             for i in self.copies_as_insertions(cis, &mut genomic, &candidates, Written::OnGenome)? {
-                projected[i] = self
-                    .g_to_c(&genomic[i], transcript_ac)
-                    .map_err(|e| member_error(cis, i, e))?;
+                projected[i] = project(&genomic[i]).map_err(|e| member_error(cis, i, e))?;
             }
             projected.reverse();
         }
-        allele(cis, projected.into_iter().map(SV::Coding).collect())
+        allele(cis, projected.into_iter().map(member).collect())
     }
 
     /// Projects a cis allele of `g.` members to every transcript the

@@ -3,12 +3,13 @@
 
 mod support;
 
-use hgvs_weaver::data::Strand;
+use hgvs_weaver::coords::TranscriptPos;
+use hgvs_weaver::data::TranscriptData;
 use hgvs_weaver::equivalence::{EquivalenceLevel, VariantEquivalence};
 use hgvs_weaver::error::HgvsError;
 use hgvs_weaver::mapper::VariantMapper;
 use hgvs_weaver::parse_hgvs_variant;
-use support::{transcript, Provider};
+use support::Provider;
 
 /// A protein of X's with `residues` in place from `at` (0-based), `total` long.
 fn protein_with(at: usize, residues: &str, total: usize) -> String {
@@ -191,12 +192,10 @@ fn an_immediate_stop_from_a_delins_is_nonsense_not_a_frameshift() -> Result<(), 
     // AAA (Lys) GGG (Gly)
     let hdp = Provider::new()
         .sequence("NM_1.1", "AAAGGG")
-        .transcript(transcript(
+        .transcript(TranscriptData::unplaced(
             "NM_1.1",
-            "NC_1.1",
-            Strand::Plus,
-            Some((0, 6)),
-            vec![],
+            "TEST",
+            Some((TranscriptPos(0), TranscriptPos(5))),
         ))
         .protein_for("NM_1.1", "NP_1.1");
     let mapper = VariantMapper::new(&hdp);

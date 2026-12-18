@@ -16,23 +16,6 @@ use crate::vrs::{
     VrsCopyNumberCount, VrsMolecule, VrsSequenceLocation, VrsState, VrsVariation,
 };
 
-fn make_base_offset_position(
-    base: crate::coords::HgvsTranscriptPos,
-    combined_offset: i32,
-    anchor: crate::coords::Anchor,
-) -> BaseOffsetPosition {
-    BaseOffsetPosition {
-        base,
-        offset: if combined_offset != 0 {
-            Some(crate::structs::IntronicOffset(combined_offset))
-        } else {
-            None
-        },
-        anchor,
-        uncertain: false,
-    }
-}
-
 fn make_simple_position(base: crate::coords::HgvsGenomicPos) -> crate::structs::SimplePosition {
     crate::structs::SimplePosition {
         base: base.into(),
@@ -1145,10 +1128,10 @@ pub(crate) fn check_reference_kind(
     })
 }
 
-/// `result`, with a [`HgvsError::NotAnExonBorder`] or
-/// [`HgvsError::OffsetPastIntron`] on `r`'s transcript naming the position in
-/// `r.`, as `r` writes it, rather than in the `c.` or `n.` spelling it was read
-/// through.
+/// `result`, with a [`HgvsError::NotAnExonBorder`],
+/// [`HgvsError::OffsetPastIntron`] or [`HgvsError::PositionPastAnySequence`]
+/// on `r`'s transcript naming the position in `r.`, as `r` writes it, rather
+/// than in the `c.` or `n.` spelling it was read through.
 fn as_rna_error<T>(r: &RVariant, result: Result<T, HgvsError>) -> Result<T, HgvsError> {
     let in_rna = |position: String| match position.split_once('.') {
         Some(("c" | "n", rest)) => format!("r.{rest}"),
@@ -1171,14 +1154,36 @@ fn as_rna_error<T>(r: &RVariant, result: Result<T, HgvsError>) -> Result<T, Hgvs
             position: in_rna(position),
             intron_length,
         },
+        HgvsError::PositionPastAnySequence {
+            accession,
+            position,
+        } if accession == r.ac => HgvsError::PositionPastAnySequence {
+            accession,
+            position: in_rna(position),
+        },
         other => other,
     })
+}
+
+/// The refusal of a `c.` description on `transcript_ac`, which has no CDS;
+/// `n_function` is the operation that writes the description in `n.`.
+pub(crate) fn no_coding_description(transcript_ac: &str, n_function: &str) -> HgvsError {
+    HgvsError::UnsupportedOperation(format!(
+        "{transcript_ac} has no CDS, so a position on it is numbered in n. and not in c.; use \
+         {n_function}"
+    ))
 }
 
 /// The transcript model of `ac` from `refs`' provider, aligned to `reference_ac`
 /// where one is given, once the provider classifies neither as a protein,
 /// each read as its `ReadAs` says: every `c.`, `n.` and `r.` operation, and
 /// every projection from `g.`, reads its transcript through here.
+///
+/// # Errors
+///
+/// [`HgvsError::DataProviderError`] for a model the provider places on
+/// another genome than the `reference_ac` it was asked for: its positions
+/// are that genome's, and are not written on `reference_ac`.
 pub(crate) fn transcript_model(
     refs: &ReferenceStore<'_>,
     ac: (&str, ReadAs<'_>),
@@ -1188,8 +1193,18 @@ pub(crate) fn transcript_model(
     if let Some((reference_ac, read_as)) = reference_ac {
         check_reference_kind(refs, reference_ac, read_as)?;
     }
-    refs.provider()
-        .get_transcript(ac.0, reference_ac.map(|(r, _)| r))
+    let model = refs
+        .provider()
+        .get_transcript(ac.0, reference_ac.map(|(r, _)| r))?;
+    if let (Some((asked, _)), Some(placement)) = (reference_ac, &model.placement) {
+        if placement.reference_accession != asked {
+            return Err(HgvsError::DataProviderError(format!(
+                "{}: asked for its placement on {asked}, the provider gave its placement on {}",
+                ac.0, placement.reference_accession
+            )));
+        }
+    }
+    Ok(model)
 }
 
 /// The 0-based half-open residue range a p. description names on `reference`,
@@ -1914,25 +1929,18 @@ pub(crate) fn cds_bounds(
     transcript: &TranscriptData,
     len: usize,
 ) -> Result<(usize, usize), HgvsError> {
-    let cds_start_tx = transcript
-        .cds_start_index
-        .ok_or_else(|| HgvsError::ValidationError("Missing CDS start".into()))?;
-    let cds_end_tx = transcript
-        .cds_end_index
-        .ok_or_else(|| HgvsError::ValidationError("Missing CDS end".into()))?;
+    let (cds_start_tx, cds_end_tx) = transcript
+        .cds()?
+        .ok_or_else(|| HgvsError::ValidationError(format!("{} has no CDS", transcript.ac)))?;
     let cds_start = checked_usize(cds_start_tx.0, "CDS start")?;
     let cds_end = checked_usize(cds_end_tx.0, "CDS end")?;
-    if len < cds_end {
-        return Err(HgvsError::ValidationError(format!(
-            "Transcript sequence too short (len={}, expected at least {})",
-            len, cds_end
-        )));
-    }
-    if cds_start > len {
-        return Err(HgvsError::ValidationError(format!(
-            "CDS start {} out of sequence bounds {}",
-            cds_start, len
-        )));
+    if cds_end >= len {
+        return Err(crate::data::malformed(
+            &transcript.ac,
+            format_args!(
+                "its CDS ends at the transcript index {cds_end}, and its sequence has {len} bases"
+            ),
+        ));
     }
     Ok((cds_start, cds_end))
 }
@@ -2298,16 +2306,57 @@ impl<'a> VariantMapper<'a> {
     /// statement becomes the record's correction and any other edit is
     /// [`HgvsError::UnsupportedOperation`], as is a range across a junction
     /// with an end on bases only one sequence holds.
+    ///
+    /// A transcript with no CDS numbers no position in `c.`, and is
+    /// [`HgvsError::UnsupportedOperation`] too: [`g_to_n`](Self::g_to_n)
+    /// projects onto it.
     pub fn g_to_c(&self, var_g: &GVariant, transcript_ac: &str) -> Result<CVariant, HgvsError> {
-        let transcript = self.transcript(
-            (
-                transcript_ac,
-                ReadAs::Nucleotide("the transcript g_to_c projects onto"),
-            ),
-            Some((&var_g.ac, ReadAs::Description("g"))),
+        let am = self.mapper_projected_onto(
+            var_g,
+            transcript_ac,
+            ReadAs::Nucleotide("the transcript g_to_c projects onto"),
         )?;
-        let am = TranscriptMapper::new(transcript)?;
+        if am.transcript.cds()?.is_none() {
+            return Err(no_coding_description(transcript_ac, "g_to_n"));
+        }
+        self.onto_transcript(var_g, &am)
+    }
 
+    /// Projects a genomic description (`g.`) to a non-coding description
+    /// (`n.`), numbered from the transcript's first base, on a transcript
+    /// with a CDS or with none. The description is otherwise the one
+    /// [`g_to_c`](Self::g_to_c) writes, and
+    /// [`n_to_g`](Self::n_to_g) projects it back.
+    pub fn g_to_n(&self, var_g: &GVariant, transcript_ac: &str) -> Result<NVariant, HgvsError> {
+        let am = self.mapper_projected_onto(
+            var_g,
+            transcript_ac,
+            ReadAs::Nucleotide("the transcript g_to_n projects onto"),
+        )?;
+        self.onto_transcript(var_g, &am)
+    }
+
+    /// The mapper of `transcript_ac`, placed on the genome `var_g` is on.
+    fn mapper_projected_onto(
+        &self,
+        var_g: &GVariant,
+        transcript_ac: &str,
+        read_as: ReadAs<'_>,
+    ) -> Result<TranscriptMapper, HgvsError> {
+        TranscriptMapper::new(self.transcript(
+            (transcript_ac, read_as),
+            Some((&var_g.ac, ReadAs::Description("g"))),
+        )?)
+    }
+
+    /// `var_g` written on the transcript of `am`, in the coordinate system
+    /// of `V`.
+    fn onto_transcript<V: TranscriptVariant>(
+        &self,
+        var_g: &GVariant,
+        am: &TranscriptMapper,
+    ) -> Result<V, HgvsError> {
+        let transcript_ac = am.transcript.ac.as_str();
         let pos = var_g
             .posedit
             .pos
@@ -2324,7 +2373,7 @@ impl<'a> VariantMapper<'a> {
         repeat_within_the_cap(&var_g.posedit.edit, &genome, simple_interval_range(pos)?)?;
         let run = self.repeat_run_g(var_g, pos)?;
         let run = match run {
-            Some(run) => Some(self.transcript_run_g(&am, var_g, run)?),
+            Some(run) => Some(self.transcript_run_g(am, var_g, run)?),
             None => None,
         };
         let (pos, edit) = match &run {
@@ -2344,7 +2393,7 @@ impl<'a> VariantMapper<'a> {
         // A g. description names positions and writes bases on the genome,
         // intronic or not.
         let (s, e) = simple_interval_range(pos)?;
-        if var_g.posedit.edit.states_bases() || !within_alignment(&am, s, e)? {
+        if var_g.posedit.edit.states_bases() || !within_alignment(am, s, e)? {
             let genome = self
                 .refs
                 .reference(&var_g.ac, IdentifierType::GenomicAccession);
@@ -2373,12 +2422,9 @@ impl<'a> VariantMapper<'a> {
             fp_start.range.1.max(fp_end.range.1).0 as usize,
         );
         let position = |n: TranscriptPos, off: crate::structs::IntronicOffset| {
-            let (c, c_off, anchor) = am.n_to_c(n)?;
-            Ok::<_, HgvsError>(make_base_offset_position(
-                c.to_hgvs(),
-                c_off.0 + off.0,
-                anchor,
-            ))
+            let mut position = V::position_from_index(am, n.0)?;
+            position.offset = (off.0 != 0).then_some(off);
+            Ok::<_, HgvsError>(position)
         };
 
         // An intronic position has no transcript base: the edit is carried as
@@ -2401,18 +2447,18 @@ impl<'a> VariantMapper<'a> {
                 (lo.min(r_lo.0 as usize), hi.max(r_hi.0 as usize))
             });
             let repeat = matches!(edit, crate::edits::NaEdit::Repeat { .. });
-            if repeat && !within_one_exon(&am, t_lo as i32, t_hi as i32)? {
+            if repeat && !within_one_exon(am, t_lo as i32, t_hi as i32)? {
                 return Err(HgvsError::UnsupportedOperation(format!(
                     "{var_g} counts a run across an intron, which the transcript holds across an \
                      exon junction: the transcript's count has no single place on the genome"
                 )));
             }
-            let (edit, s, e) = if read_over_the_genomic_range(&am, edit, (t_lo, t_hi))? {
+            let (edit, s, e) = if read_over_the_genomic_range(am, edit, (t_lo, t_hi))? {
                 if touches_run {
                     return Err(ends_in_a_run_across_a_junction(&var_g.to_string()));
                 }
                 self.genomic_range_on_transcript(
-                    &am,
+                    am,
                     var_g,
                     bare_across_a_junction(edit, &source, named)?,
                     (&source, named),
@@ -2435,13 +2481,13 @@ impl<'a> VariantMapper<'a> {
                     (t_lo, t_hi),
                     am.transcript.placed()?.strand,
                     SharedWithSource {
-                        base: &|n| genome_holds_the_records_base(&am, &target, &source, n),
-                        neighbours: &|n| neighbours_on_the_genome(&am, n),
+                        base: &|n| genome_holds_the_records_base(am, &target, &source, n),
+                        neighbours: &|n| neighbours_on_the_genome(am, n),
                     },
                 )?
             };
             let repeat = matches!(edit, crate::edits::NaEdit::Repeat { .. });
-            if repeat && !within_one_exon(&am, s as i32, e as i32)? {
+            if repeat && !within_one_exon(am, s as i32, e as i32)? {
                 return Err(HgvsError::UnsupportedOperation(format!(
                     "{var_g} counts a run that the transcript continues across an exon \
                      junction: the transcript's count has no single place on the genome"
@@ -2470,10 +2516,10 @@ impl<'a> VariantMapper<'a> {
             (edit, position(n_lo, off_lo)?, end)
         };
 
-        Ok(CVariant {
-            ac: transcript_ac.to_string(),
-            gene: var_g.gene.clone(),
-            posedit: crate::structs::PosEdit {
+        Ok(V::from_parts(
+            transcript_ac.to_string(),
+            var_g.gene.clone(),
+            crate::structs::PosEdit {
                 pos: Some(crate::structs::BaseOffsetInterval {
                     start,
                     end,
@@ -2483,7 +2529,7 @@ impl<'a> VariantMapper<'a> {
                 uncertain: var_g.posedit.uncertain,
                 predicted: var_g.posedit.predicted,
             },
-        })
+        ))
     }
 
     /// `edit`, bare, over the genomic range `named`, whose ends lie in two
@@ -3532,14 +3578,11 @@ impl<'a> VariantMapper<'a> {
             ),
             None,
         )?;
-        let cds_start = transcript
-            .cds_start_index
-            .ok_or_else(|| HgvsError::ValidationError("No CDS start for transcript".into()))?
-            .0 as usize;
         let tx_seq = self
             .refs
             .reference(tx_ac, IdentifierType::TranscriptAccession)
             .whole()?;
+        let (cds_start, _) = cds_bounds(&transcript, tx_seq.len())?;
         let codon_start = cds_start + (aa_pos - 1) * 3;
         let codon_end = codon_start + 3;
         if codon_end > tx_seq.len() {
@@ -3563,11 +3606,13 @@ impl<'a> VariantMapper<'a> {
     /// Returns `Ok(true)` when they hold, or when the edit writes none (or
     /// only a length); `Ok(false)` where an operation reading the description
     /// refuses it with [`HgvsError::ReferenceMismatch`],
-    /// [`HgvsError::PositionOutsideSequence`], [`HgvsError::NotAnExonBorder`]
-    /// or [`HgvsError::OffsetPastIntron`]: a written base the reference lacks,
-    /// a position past its end, an intronic offset from a base that is not an
-    /// exon border and one past the end of its intron are each the reference
-    /// contradicting the description.
+    /// [`HgvsError::PositionOutsideSequence`], [`HgvsError::NotAnExonBorder`],
+    /// [`HgvsError::OffsetPastIntron`] or
+    /// [`HgvsError::PositionPastAnySequence`]: a written base the reference
+    /// lacks, a position past its end or past the end of any sequence, an
+    /// intronic offset from a base that is not an exon border and one past
+    /// the end of its intron are each the reference contradicting the
+    /// description.
     ///
     /// # Errors
     ///
@@ -3590,7 +3635,8 @@ impl<'a> VariantMapper<'a> {
                 HgvsError::ReferenceMismatch { .. }
                 | HgvsError::PositionOutsideSequence { .. }
                 | HgvsError::NotAnExonBorder { .. }
-                | HgvsError::OffsetPastIntron { .. },
+                | HgvsError::OffsetPastIntron { .. }
+                | HgvsError::PositionPastAnySequence { .. },
             ) => Ok(false),
             Err(e) => Err(e),
         }

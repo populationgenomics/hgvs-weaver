@@ -25,7 +25,7 @@ class MockProvider:
                     "transcript_start": 0,
                     "transcript_end": 100,
                     "reference_start": 1000,
-                    "reference_end": 1100,
+                    "reference_end": 1099,
                     "alt_strand": 1,
                     "cigar": "100=",
                 },
