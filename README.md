@@ -328,9 +328,9 @@ Against Ensembl release 116, on the description's own transcript:
 |                           | Substitutions | Insertions, deletions, duplications, delins |
 | :------------------------ | :------------ | :------------------------------------------ |
 | Compared                  | 92,625        | 5,799                                       |
-| Refused by weaver         | 253           | 61                                          |
-| The same set of terms     | 92,372 (100%) | 5,446 (94.91%)                              |
-| The same most severe term | 92,372 (100%) | 5,460 (95.16%)                              |
+| Refused by weaver         | 253           | 62                                          |
+| The same set of terms     | 92,372 (100%) | 5,445 (94.91%)                              |
+| The same most severe term | 92,372 (100%) | 5,459 (95.15%)                              |
 
 Most of the refusals are changes in an exon aligned to the genome with a gap. Most of the differences are one recorded
 choice, a frameshift that makes a stop with the bases it changes being a `stop_gained` too. The comparison on every

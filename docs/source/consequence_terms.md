@@ -21,7 +21,7 @@ Three decisions shape it.
 - The terms are Ensembl's, and where weaver's reading of a change differs from Ensembl's the difference is a recorded
   choice.
 
-On the 98,424 ClinVar descriptions that Ensembl VEP 116 annotates on the same transcript version, weaver refuses 314,
+On the 98,424 ClinVar descriptions that Ensembl VEP 116 annotates on the same transcript version, weaver refuses 315,
 most of them in an exon aligned to the genome with a gap. It states the same set of terms for every substitution it
 answers and for 94.9% of the insertions and deletions. Most of the differences come from one recorded choice: a
 frameshift that makes a stop with the bases it changes is also a `stop_gained`
@@ -232,6 +232,9 @@ a value a caller can match on.
 - **Answering in an exon aligned with a gap, clear of the gap.** Telling that the gap lay neither in a change nor
   between it and an exon border took a walk of the alignment for every position of the change, and a second set of
   coordinates. 1,440 of 1.2 million pairs fall in such an exon.
+- **Answering part of a transcript whose coding sequence is open or has no stop codon.** A change in an intron, in a
+  flank or in the UTR at the other end does not depend on the missing codon, and an earlier design answered those. It
+  took a check at each place a term is stated, and answered 20 of 1.2 million pairs.
 - **Ensembl's terms at an exon border.** Stating `splice_donor_variant` with `coding_sequence_variant` for a deletion
   across a border would agree with VEP. It names where the change is and leaves what it does unsaid, in a form a caller
   cannot tell from an answer.
@@ -239,9 +242,9 @@ a value a caller can match on.
 ## Open questions
 
 - **A change that can be written on either side of an exon border.** It is refused in every spelling, which is
-  consistent and costs 613 of the 113,225 insertions and deletions of the second comparison below. Most are a
-  duplication or deletion of an exon's last base where the intron starts with the same base. Ensembl answers them by the
-  position its input gives. A rule for which side such a change is on would answer them, and the nomenclature has none.
+  consistent. The refusal at an exon border takes 613 of the 113,225 insertions and deletions of the second comparison
+  below: 421 insertions, 127 duplications and 65 deletions. Ensembl answers them by the position its input gives. A rule
+  for which side such a change is on would answer them, and the nomenclature has none.
 - **A stop codon that is read through.** On a transcript whose coding sequence reads through a `TAG` or `TAA`, such as
   the long MPZ isoform `NM_001315491.2`, the protein reading takes that codon for a residue in the reference and for a
   stop in the edited sequence. `c_to_p` therefore predicts a nonsense change at the read-through codon for any change
@@ -258,17 +261,18 @@ the store of RefSeq annotation RS_2024_08 with the historical set under it. The 
 directory, each with the server, the release and the options it was asked of, and can compare from them again without
 asking. It refuses a directory whose answers were asked of another release.
 
-Of the 100,000 descriptions, 99,276 project to the genome; the rest are on transcripts the store does not hold. Ensembl
-states terms on the description's own transcript and version for 98,424 of them. It annotates only another version for
-22, does not hold the transcript for 407, and returns nothing for 423, which are repeats and identities that weaver does
-not give terms either.
+Of the 100,000 descriptions, 99,276 project to the genome. Of the other 724, 721 are on transcripts the store does not
+hold, two are of a kind the projection does not support and one does not parse. Ensembl states terms on the
+description's own transcript and version for 98,424 of the 99,276. It annotates only another version for 22, does not
+hold the transcript for 407, and returns nothing for 423. Of those, 422 are repeats and identities, which weaver does
+not give terms either; the last is the substitution `NM_001207033.1:c.2493G>A`, which weaver answers.
 
 |                           | Substitutions | Insertions, deletions, duplications, delins |
 | :------------------------ | :------------ | :------------------------------------------ |
 | Compared                  | 92,625        | 5,799                                       |
-| Refused by weaver         | 253           | 61                                          |
-| The same set of terms     | 92,372 (100%) | 5,446 (94.91%)                              |
-| The same most severe term | 92,372 (100%) | 5,460 (95.16%)                              |
+| Refused by weaver         | 253           | 62                                          |
+| The same set of terms     | 92,372 (100%) | 5,445 (94.91%)                              |
+| The same most severe term | 92,372 (100%) | 5,459 (95.15%)                              |
 
 ClinVar's descriptions in this sample are nearly all in coding sequence, so that table says little about introns, UTRs
 and non-coding transcripts. A second comparison projects each genomic description onto every RefSeq transcript Ensembl
@@ -279,9 +283,9 @@ for 1,236,748.
 |                           | Substitutions    | Insertions, deletions, duplications, delins |
 | :------------------------ | :--------------- | :------------------------------------------ |
 | Compared                  | 1,123,523        | 113,225                                     |
-| Not answered by weaver    | 1,439            | 1,083                                       |
-| The same set of terms     | 1,122,084 (100%) | 107,391 (95.76%)                            |
-| The same most severe term | 1,122,084 (100%) | 107,843 (96.17%)                            |
+| Not answered by weaver    | 1,459            | 1,084                                       |
+| The same set of terms     | 1,122,064 (100%) | 107,390 (95.76%)                            |
+| The same most severe term | 1,122,064 (100%) | 107,842 (96.17%)                            |
 
 The shares are of the pairs weaver answers. In both comparisons every substitution weaver answers has Ensembl's whole
 set of terms. What weaver does not answer is listed [below](#what-weaver-does-not-answer).
@@ -338,37 +342,42 @@ What is known of each, most pairs first:
 
 ### What weaver does not answer
 
-On the description's own transcript weaver refuses 314 of 98,424: 253 substitutions and 61 insertions and deletions.
+On the description's own transcript weaver refuses 315 of 98,424: 253 substitutions and 62 insertions and deletions.
 
 - 267 lie in an exon aligned to the genome with a gap. `NM_001405666.3:c.4875C>G` is in an exon that starts with 849
   bases GRCh38 lacks, so the change is the second base of the exon on the genome and the 850th on the record.
-- 19 are changes of length at the start codon, such as `NM_000517.6:c.1del` and `NM_000033.4:c.-16_10del`.
+- 20 are at the start codon: 19 changes of length, such as `NM_000517.6:c.1del` and `NM_000033.4:c.-16_10del`, and the
+  inversion `NM_001540.5:c.2_3inv`, which writes two bases of the start codon as others. Ensembl states `start_lost` for
+  it.
 - 17 can be written on either side of an exon border, or are insertions at one: duplications of an exon's last base or
   bases, such as `NM_000203.5:c.164dup`, deletions such as `NM_000548.5:c.2358_2359del`, and insertions such as
   `NM_001407571.1:c.4462_4462+1insA`.
 - 11 are changes of length at the stop codon, such as `NM_000179.3:c.4070_*5del` and `NM_000249.4:c.2271_*3dup`.
 
-On every transcript it leaves 2,522 of 1,236,748 pairs unanswered:
+On every transcript it leaves 2,543 of 1,236,748 pairs unanswered:
 
 | Reason                                                                      | Pairs |
 | :-------------------------------------------------------------------------- | ----: |
 | An exon aligned to the genome with a gap                                    | 1,440 |
 | Across an exon border, or written on either side of one                     |   613 |
-| A change of length at the stop codon                                        |   144 |
+| A change of length, or of more than one base, at the stop codon             |   144 |
 | Positions in an intron or a flank that differ in their terms                |   142 |
-| A change of length at the start codon                                       |    99 |
+| A change of length, or of more than one base, at the start codon            |   100 |
 | The projection onto the transcript failed                                   |    38 |
 | The variant is on a scaffold, and the store places the transcript elsewhere |    23 |
 | A coding sequence that reads through a stop codon                           |    20 |
-| An open coding sequence                                                     |     2 |
+| A coding sequence not declared to end at a stop codon                       |    18 |
+| An open coding sequence                                                     |     4 |
 | Beyond the flank by the store's placement, within it by Ensembl's           |     1 |
 
 The failed projections are on four `XM_` transcripts whose coding sequence is open at its 5' end: no position can be
-numbered from a start codon the record lacks. The variants on a scaffold are on an alternate scaffold (`NT_` or `NW_`)
-and five transcripts that the store places on the chromosome; the projection reads the chromosome at the scaffold's
-coordinate and stops at a base that is not the one written. The last row is `NC_000001.11:g.41584672T>A` on
-`NM_001415000.1`: the store places one exon of that transcript, and the variant is 44,077 bases past it, where Ensembl
-places the whole transcript and has the variant downstream of it.
+numbered from a start codon the record lacks. The coding sequences not declared to end at a stop codon are those of
+three transcripts of OAZ3 and three of PEG10, such as `NM_015068.3`: both genes are translated with a ribosomal
+frameshift, and the declared coding sequence is not a whole number of codons. The variants on a scaffold are on an
+alternate scaffold (`NT_` or `NW_`) and five transcripts that the store places on the chromosome; the projection reads
+the chromosome at the scaffold's coordinate and stops at a base that is not the one written. The last row is
+`NC_000001.11:g.41584672T>A` on `NM_001415000.1`: the store places one exon of that transcript, and the variant is
+44,077 bases past it, where Ensembl places the whole transcript and has the variant downstream of it.
 
 ### Per term
 
@@ -381,7 +390,7 @@ On every transcript, for the pairs both answer: how often both state a term, wea
 | `stop_gained`                         |  30,945 |        4,094 |             6 |
 | `frameshift_variant`                  |  72,366 |            0 |             0 |
 | `stop_lost`                           |     544 |            0 |             0 |
-| `start_lost`                          |     789 |            0 |             0 |
+| `start_lost`                          |     788 |            0 |             0 |
 | `inframe_insertion`                   |   1,899 |          147 |            16 |
 | `inframe_deletion`                    |   4,529 |            0 |             0 |
 | `missense_variant`                    | 564,771 |            0 |             0 |
@@ -395,10 +404,10 @@ On every transcript, for the pairs both answer: how often both state a term, wea
 | `5_prime_UTR_variant`                 |  18,618 |            0 |             0 |
 | `3_prime_UTR_variant`                 |   6,706 |            0 |             0 |
 | `non_coding_transcript_exon_variant`  |  60,180 |            0 |             0 |
-| `intron_variant`                      |  92,057 |            0 |            21 |
+| `intron_variant`                      |  92,056 |            0 |            21 |
 | `non_coding_transcript_variant`       |  14,665 |            0 |             0 |
-| `upstream_gene_variant`               |  48,434 |            0 |             0 |
-| `downstream_gene_variant`             |  85,417 |            0 |             0 |
+| `upstream_gene_variant`               |  48,420 |            0 |             0 |
+| `downstream_gene_variant`             |  85,412 |            0 |             0 |
 
 Where the most severe term differs, it is Ensembl's `frameshift_variant` against weaver's `stop_gained` in 4,094 of
 4,299 pairs, and its `protein_altering_variant` against weaver's `inframe_insertion` in 147.

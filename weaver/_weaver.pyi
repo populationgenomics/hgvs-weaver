@@ -96,17 +96,17 @@ class ConsequenceRefusal:
     flank, and the positions it could equally be written at do not have the same terms. AcrossStartCodon: it adds
     or removes bases and touches the start codon, or can be written so that it touches or abuts it; or it writes
     more than one base as another, one of them in the start codon; or it changes bases on both sides of the coding
-    sequence's first base. AcrossStopCodon: it adds or removes bases and touches the stop codon, or can be written
-    so that it touches or abuts it, or leaves every residue before the stop as it was; or it writes more than one
-    base as another, one of them in the stop codon. AlignmentGap: it lies in an exon whose alignment to the genome
-    has a gap, or is an insertion or deletion in an intron that reaches the border of one. ReadThroughStop: its
-    coding sequence reads through a stop codon other than a selenocysteine TGA. OpenCds: its transcript's coding
-    sequence is open at an end, or is numbered from a codon at which translation does not start; every change on
-    such a transcript is refused. NoStopCodon: its transcript's coding sequence is not declared to end at a stop
-    codon; every change on such a transcript is refused. MitochondrialTranscript: its transcript is placed on a
-    sequence named as the human mitochondrial genome is, whose genetic code the protein reading does not use.
-    BeyondFlank: it lies more than 5,000 bases from the transcript. CisAllele: the description is a cis allele,
-    whose members are read one at a time.
+    sequence's first base. AcrossStopCodon: it adds or removes bases and touches the stop codon, can be written so
+    that it touches or abuts it, or lies in the coding sequence and leaves every residue before the stop as it was;
+    or it writes more than one base as another, one of them in the stop codon. AlignmentGap: it lies in an exon
+    whose alignment to the genome has a gap, or is an insertion or deletion in an intron that reaches the border of
+    one. ReadThroughStop: it lies in a coding sequence that reads through a stop codon other than a selenocysteine
+    TGA. OpenCds: its transcript's coding sequence is open at an end, or is numbered from a codon at which
+    translation does not start; every change on such a transcript is refused. NoStopCodon: its transcript's coding
+    sequence is not declared to end at a stop codon; every change on such a transcript is refused.
+    MitochondrialTranscript: its transcript is placed on a sequence named as the human mitochondrial genome is,
+    whose genetic code the protein reading does not use. BeyondFlank: it lies more than 5,000 bases from the
+    transcript. CisAllele: the description is a cis allele, whose members are read one at a time.
     """
     def __hash__(self) -> int: ...
     def __eq__(self, value: object, /) -> bool: ...

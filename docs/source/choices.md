@@ -3473,11 +3473,11 @@ not start; `NM_MT.1` is placed on `NC_012920.1`):
 - **Differs:** Ensembl VEP states terms for each. For a deletion across an exon border it reports the windows the
   deletion overlaps with `coding_sequence_variant`, which names no effect on the protein. For a change that can be
   written on either side of a border it answers by the position its input gives. At the start codon it states
-  `frameshift_variant`, `start_lost` and `start_retained_variant` together for a one-base deletion
-  (`NC_000013.11:g.32316461del` on `NM_000059.4`), and in an exon aligned with a gap it reads the gap as an intron. 314
-  rows of the sample are refused by weaver and answered by Ensembl: 267 in an exon aligned with a gap, 19 at the start
-  codon, 17 at an exon border and 11 at the stop codon. Of 1.2 million pairs when each variant is read on every
-  transcript, 1,440 are refused for a gap, 613 at an exon border, 99 at the start codon, 144 at the stop codon and 142
+  `frameshift_variant`, `start_lost` and `start_retained_variant` together for a one-base duplication
+  (`NC_000017.11:g.18299627dup` on `XM_047436633.1`), and in an exon aligned with a gap it reads the gap as an intron.
+  315 rows of the sample are refused by weaver and answered by Ensembl: 267 in an exon aligned with a gap, 20 at the
+  start codon, 17 at an exon border and 11 at the stop codon. Of 1.2 million pairs when each variant is read on every
+  transcript, 1,440 are refused for a gap, 613 at an exon border, 100 at the start codon, 144 at the stop codon and 142
   for positions that differ.
 - **Spec (silent):** the Sequence Ontology defines terms, not when one applies to a change that spans several regions or
   has several positions.

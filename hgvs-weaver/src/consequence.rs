@@ -759,9 +759,9 @@ impl VariantMapper<'_> {
     /// and, for an insertion or deletion in a repeat, of the 3'-most position
     /// in its exon, or of every position alike in an intron. What it does to
     /// the protein is read from the edited transcript's codons, as
-    /// [`c_to_p`](Self::c_to_p) reads it; a change of the transcript's length
-    /// is read so only clear of the start codon and the stop codon, and
-    /// refused at either.
+    /// [`c_to_p`](Self::c_to_p) reads it. One base written as another is
+    /// read so wherever it lies; any other change only clear of the start
+    /// codon and the stop codon, and it is refused at either.
     ///
     /// # Errors
     ///
