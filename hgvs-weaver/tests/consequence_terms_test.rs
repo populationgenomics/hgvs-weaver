@@ -357,8 +357,6 @@ has_the_terms! {
     a_delins_that_writes_the_stop_codon_back_between_two_changes_leaves_it:
         "NM_F.1:c.24_*1delinsATAAT" =>
             ["splice_region_variant", "synonymous_variant", "3_prime_UTR_variant"];
-    a_delins_over_an_exon_junction_that_changes_one_base_is_read_at_that_base:
-        "NM_F.1:c.6_8delinsGCT" => ["splice_region_variant", "synonymous_variant"];
     a_deletion_of_an_intron:
         "NM_F.1:c.7+1_8-1del" => [
             "splice_acceptor_variant", "splice_donor_variant", "splice_donor_5th_base_variant",
@@ -575,6 +573,12 @@ is_refused! {
         "NM_F.1:c.5_9del" => AcrossExonBorder;
     a_delins_that_changes_bases_of_two_exons:
         "NM_F.1:c.7_8delinsGA" => AcrossExonBorder;
+    a_delins_over_an_exon_junction_that_writes_one_base_anew:
+        "NM_F.1:c.6_8delinsGCT" => AcrossExonBorder;
+    a_delins_over_an_exon_junction_that_writes_its_bases_back:
+        "NM_F.1:c.6_8delinsACT" => AcrossExonBorder;
+    an_inversion_over_an_exon_junction:
+        "NM_F.1:c.6_9inv" => AcrossExonBorder;
     a_refused_description_is_given_back_with_its_gene_symbol:
         "NM_F.1(GENE):c.7_8delinsGA" => AcrossExonBorder;
     a_deletion_of_bases_of_three_exons:
@@ -753,8 +757,6 @@ is_not_read! {
         "NM_F.1:c.14=" => "states its bases unchanged";
     a_delins_that_writes_its_bases_back_has_no_terms:
         "NM_F.1:c.13_15delinsTAT" => "changes no base";
-    a_delins_over_an_exon_junction_that_writes_its_bases_back_has_no_terms:
-        "NM_F.1:c.6_8delinsACT" => "changes no base";
     a_delins_in_an_intron_that_writes_its_base_back_has_no_terms:
         "NM_F.1:c.7+3delinsA" => "changes no base";
     an_inversion_in_an_intron_that_reads_the_same_has_no_terms:

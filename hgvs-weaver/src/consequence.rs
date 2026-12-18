@@ -917,16 +917,32 @@ impl VariantMapper<'_> {
         let (layout, record) = (line.layout, line.record.as_bytes());
         let (start, end) = line.am.interval_to_n(pos)?;
         let (start, end) = (i64::from(start.0), i64::from(end.0));
-        let (Some(x), Some(_)) = (layout.exon_of(start), layout.exon_of(end - 1)) else {
+        let (Some(x), Some(last)) = (layout.exon_of(start), layout.exon_of(end - 1)) else {
             return Err(HgvsError::ValidationError(format!(
                 "{} has no bases at transcript indices {start}..{end}",
                 described()
             ))
             .into());
         };
+        let exon = &layout.exons[x];
+        if x != last {
+            // A range from one exon into the next is the genomic range, with
+            // the introns between, and is not read on the record.
+            let removes_an_exon = matches!(edit, NaEdit::Del { .. } | NaEdit::RefAlt { .. })
+                && layout
+                    .exons
+                    .iter()
+                    .any(|e| start <= e.indices.0 && e.indices.1 <= end);
+            return Err(if removes_an_exon {
+                Refusal::WholeExon
+            } else {
+                Refusal::AcrossExonBorder
+            }
+            .into());
+        }
         // A projection from the genome writes an insertion beside bases the
         // genome lacks over the whole run of them.
-        if matches!(edit, NaEdit::Ins { .. }) && end - start != 2 && layout.exons[x].gapped {
+        if matches!(edit, NaEdit::Ins { .. }) && end - start != 2 && exon.gapped {
             return Err(Refusal::AlignmentGap.into());
         }
         let (offset, removed, added) = differing(
@@ -935,34 +951,12 @@ impl VariantMapper<'_> {
             |i| Ok(record[start as usize + i].to_ascii_uppercase()),
             described,
         )?;
-        let (from, removed) = (start + offset as i64, removed as i64);
-        if removed == 0 && added.is_empty() {
-            return Ok(None);
-        }
-        // The bases that differ, or the two an insertion goes between, lie
-        // in one exon: the record says nothing of what joins two.
-        let (lo, hi) = if removed == 0 {
-            (from - 1, from)
-        } else {
-            (from, from + removed - 1)
-        };
-        let exon = match (layout.exon_of(lo), layout.exon_of(hi)) {
-            (Some(x), Some(y)) if x == y => &layout.exons[x],
-            _ => {
-                let whole = removed != added.len() as i64
-                    && layout
-                        .exons
-                        .iter()
-                        .any(|e| lo <= e.indices.0 && e.indices.1 <= hi + 1);
-                return Err(if whole {
-                    Refusal::WholeExon
-                } else {
-                    Refusal::AcrossExonBorder
-                }
-                .into());
-            }
-        };
-        Change::of(line, exon.along(from)?, removed, added)
+        Change::of(
+            line,
+            exon.along(start + offset as i64)?,
+            removed as i64,
+            added,
+        )
     }
 
     /// The change of a description written with an intronic offset at either
