@@ -759,7 +759,9 @@ impl VariantMapper<'_> {
     /// and, for an insertion or deletion in a repeat, of the 3'-most position
     /// in its exon, or of every position alike in an intron. What it does to
     /// the protein is read from the edited transcript's codons, as
-    /// [`c_to_p`](Self::c_to_p) reads it.
+    /// [`c_to_p`](Self::c_to_p) reads it; a change of the transcript's length
+    /// is read so only clear of the start codon and the stop codon, and
+    /// refused at either.
     ///
     /// # Errors
     ///
@@ -773,7 +775,8 @@ impl VariantMapper<'_> {
     /// on no genome, whose exons are not known. What validation raises for a
     /// position the transcript does not have or a written base the reference
     /// does not hold, and a [`HgvsError::ValidationError`] for a transcript
-    /// model whose coding sequence does not lie in its record.
+    /// model that declares one end of a coding sequence, or one that does not
+    /// lie in its record.
     pub fn consequence_terms(
         &self,
         var: &SequenceVariant,

@@ -7,11 +7,12 @@ terms Ensembl states on that transcript at the same version. Over the store and 
     uv run --group gate python -m weaver.cli.consequences --store data/gate/store --genome data/gate/genome \\
         --variants data/clinvar_variants_100k.tsv --oracle data/consequence-oracle --report consequences.tsv
 
-Ensembl's answers are kept under --oracle as the server gave them, one file a request in a directory named for the
-server's release, so a rerun asks only what that release has not answered, and --kept reads one release's answers
-without asking anything. The projection and the comparison run every time; the comparison prints the agreement, what
-weaver refuses, and each kind of difference with its count and an example. With --every-transcript the comparison is
-also made on every transcript Ensembl annotates, each genomic description projected onto it.
+Ensembl's answers are kept under --oracle as the server gave them, one file a request, each with the server, the
+release and the options it was asked of. A rerun asks only what the directory does not answer, and refuses a
+directory whose answers were asked of another release; --kept reads the answers without asking anything. The
+projection and the comparison run every time; the comparison prints the agreement, what weaver refuses, and each
+kind of difference with its count and an example. With --every-transcript the comparison is also made on every
+transcript Ensembl annotates, each genomic description projected onto it.
 """
 
 from __future__ import annotations
@@ -121,12 +122,11 @@ class Row:
 class Reading:
     """What weaver reads of a description the two sides differ on, by which the difference is given its kind.
 
-    `written` is the description on its transcript, `normalised` it at its 3'-most position, and `protein` its
-    protein consequence; the last two are the class of the error where weaver gives none.
+    `written` is the description on its transcript and `protein` its protein consequence, or the class of the
+    error where weaver gives none.
     """
 
     written: str
-    normalised: str
     protein: str = ""
 
 
@@ -191,17 +191,13 @@ def reading_of(description: str) -> Reading:
     transcript, _, last = description.rpartition(" ")
     variant = mapper.g_to_c(weaver.parse(last), transcript) if transcript else weaver.parse(last)
 
-    def said(read: Callable[[weaver.Variant], weaver.Variant]) -> str:
+    protein = ""
+    if variant.coordinate_type == "c":
         try:
-            return read(variant).format()
+            protein = mapper.c_to_p(variant).format()
         except (weaver.HGVSError, ValueError) as e:
-            return type(e).__name__
-
-    return Reading(
-        variant.format(),
-        said(mapper.normalize_variant),
-        said(mapper.c_to_p) if variant.coordinate_type == "c" else "",
-    )
+            protein = type(e).__name__
+    return Reading(variant.format(), protein)
 
 
 NOT_HELD = "not in the store"
@@ -282,48 +278,71 @@ Answers = tuple[dict[str, Mapping[str, object]], dict[str, str]]
 class Oracle:
     """Ensembl's VEP server, asked in batches, with every answer kept on disk as it came.
 
-    The server's transcripts and its answers move with its releases, so the answers of one release are kept in a
-    directory of their own, named for the release. Each request's answer is one file there, named for the notations
-    asked: their annotations, or for one notation the server cannot read, its refusal.
+    The server's transcripts and its answers move with its releases, so each kept answer carries what it was asked
+    of: the server, its release and the options of the request. One directory holds the answers of one such asking.
+    Each request's answer is one file there, named for the notations asked: their annotations, or for one notation
+    the server cannot read, its refusal.
     """
 
     def __init__(
         self,
         directory: pathlib.Path,
         *,
-        kept: str | None = None,
+        asks: bool = True,
         base: str = ENSEMBL,
         pause: float = MIN_SECONDS_BETWEEN_REQUESTS,
     ) -> None:
-        """Opens the answers kept under `directory` for one release of the server.
+        """Opens the answers kept in `directory`.
 
         Args:
-            directory: Where the answers are kept, one directory per release.
-            kept: A release whose kept answers are read without asking the server anything. Left out, the server is
-                asked which release it is, and then for every notation that release's directory does not answer.
+            directory: Where the answers are kept.
+            asks: Whether the server is asked which release it is, and then for every notation the directory does
+                not answer. Otherwise the kept answers are read and the server is asked nothing.
             base: The server's address.
             pause: The least time between two requests, in seconds.
 
         Raises:
-            FileNotFoundError: If `kept` names a release no answers are kept for.
+            FileNotFoundError: If the server is not asked and `directory` keeps no answers.
         """
+        self.directory = directory
         self.base = base
         self.pause = pause
-        self.asks = kept is None
+        self.asks = asks
         self._pace = threading.Lock()
         self._next_request = 0.0
-        if kept is None:
-            reported = {name: self._reported(name) for name in ("software", "data")}
-            numbers = [reported["software"]["release"], *reported["data"]["releases"]]
-            self.release = "-".join(str(number) for number in dict.fromkeys(numbers))
-            self.directory = directory / self.release
-            self.directory.mkdir(parents=True, exist_ok=True)
-            _write(self.directory / "release.json", reported)
+        if asks:
+            directory.mkdir(parents=True, exist_ok=True)
+            self.asked_of = self._server()
         else:
-            self.release = kept
-            self.directory = directory / kept
-            if not self.directory.is_dir():
-                raise FileNotFoundError(f"{self.directory}: no answers are kept for Ensembl release {kept}")
+            first = next(iter(sorted(directory.glob("*.json"))), None)
+            if first is None:
+                raise FileNotFoundError(f"{directory}: no answers of Ensembl's are kept there")
+            self.asked_of = json.loads(first.read_text())["asked_of"]
+
+    @property
+    def release(self) -> str:
+        """The release of the server the answers are of."""
+        return self.asked_of["release"]
+
+    def _server(self) -> dict[str, str]:
+        """What an answer asked now is asked of: the server, the release it reports, and the request's options."""
+        reported = {name: self._reported(name) for name in ("software", "data")}
+        numbers = [reported["software"]["release"], *reported["data"]["releases"]]
+        release = "-".join(str(number) for number in dict.fromkeys(numbers))
+        return {"server": self.base, "release": release, "options": VEP_OPTIONS}
+
+    def check_unchanged(self) -> None:
+        """Refuses the answers this run kept if the server is no longer at the release it reported at the start.
+
+        Raises:
+            RuntimeError: If the server reports another release than when this oracle was opened.
+        """
+        now = self._server()
+        if now != self.asked_of:
+            raise RuntimeError(
+                f"Ensembl went from release {self.release} to {now['release']} while it was asked, so the answers "
+                f"this run kept in {self.directory} are of either; remove the directory and ask again",
+            )
 
     def _reported(self, name: str) -> dict[str, Any]:
         """What the server reports of its `software` or its `data`, which names the release."""
@@ -365,14 +384,21 @@ class Oracle:
         raise RuntimeError(f"{request.full_url}: failed {ATTEMPTS} times; stopping")
 
     def kept(self) -> tuple[Answers, set[str]]:
-        """Every answer on disk, and every notation they answer or leave without an annotation."""
+        """Every answer on disk, and every notation they answer or leave without an annotation.
+
+        Raises:
+            RuntimeError: If an answer on disk was asked of another server, release or set of options.
+        """
         annotations: dict[str, Mapping[str, object]] = {}
         refused: dict[str, str] = {}
         asked: set[str] = set()
         for path in self.directory.glob("*.json"):
-            if path.name == "release.json":
-                continue
             kept = json.loads(path.read_text())
+            if kept.get("asked_of") != self.asked_of:
+                raise RuntimeError(
+                    f"{path} was asked of {kept.get('asked_of')}, and this run reads the answers of "
+                    f"{self.asked_of}; the answers of each are kept in a directory of their own",
+                )
             asked.update(kept["notations"])
             if "refused" in kept:
                 refused[kept["notations"][0]] = kept["refused"]
@@ -390,9 +416,7 @@ class Oracle:
             RuntimeError: If this oracle reads kept answers only.
         """
         if not self.asks:
-            raise RuntimeError(
-                f"the answers kept for Ensembl release {self.release} are read without asking the server",
-            )
+            raise RuntimeError(f"the answers kept in {self.directory} are read without asking the server")
         request = urllib.request.Request(  # noqa: S310
             f"{self.base}/vep/human/hgvs?{VEP_OPTIONS}",
             data=json.dumps({"hgvs_notations": list(notations)}).encode(),
@@ -408,10 +432,13 @@ class Oracle:
         path = self.directory / f"{digest}.json"
         if status == 400:
             refusal = body.decode(errors="replace")
-            _write(path, {"notations": list(notations), "refused": refusal})
+            _write(path, {"asked_of": self.asked_of, "notations": list(notations), "refused": refusal})
             return {}, {notations[0]: refusal}
         annotations = _annotations(body)
-        _write(path, {"notations": list(notations), "answers": list(annotations.values())})
+        _write(
+            path,
+            {"asked_of": self.asked_of, "notations": list(notations), "answers": list(annotations.values())},
+        )
         return annotations, {}
 
 
@@ -421,21 +448,24 @@ def fetch(oracle: Oracle, notations: Iterable[str], *, threads: int = 3) -> Answ
     Only the notations no kept answer covers are asked, in batches of `BATCH`.
 
     Raises:
-        RuntimeError: If the oracle reads kept answers only and they leave a notation unanswered.
+        RuntimeError: If the oracle reads kept answers only and they leave a notation unanswered, if a kept answer
+            was asked of another release, or if the server changes release while it is asked.
     """
     wanted = set(notations)
     (annotations, refused), asked = oracle.kept()
     missing = sorted(wanted - asked)
     if missing and not oracle.asks:
         raise RuntimeError(
-            f"{len(missing)} of {len(wanted)} genomic descriptions have no answer kept for Ensembl release "
-            f"{oracle.release}, the first {missing[0]}",
+            f"{len(missing)} of {len(wanted)} genomic descriptions have no answer kept in {oracle.directory}, "
+            f"the first {missing[0]}",
         )
     batches = [missing[i : i + BATCH] for i in range(0, len(missing), BATCH)]
     with concurrent.futures.ThreadPoolExecutor(max_workers=threads) as pool:
         for answered, not_read in tqdm.tqdm(pool.map(oracle.ask, batches), total=len(batches)):
             annotations |= answered
             refused |= not_read
+    if batches:
+        oracle.check_unchanged()
     return (
         {notation: annotation for notation, annotation in annotations.items() if notation in wanted},
         {notation: refusal for notation, refusal in refused.items() if notation in wanted},
@@ -469,40 +499,17 @@ def ensembl_answer(annotation: Mapping[str, object] | None, transcript: str) -> 
     return Answer(without="other version" if versions else "transcript not annotated")
 
 
-_CODING = frozenset(
-    {
-        "frameshift_variant",
-        "inframe_insertion",
-        "inframe_deletion",
-        "protein_altering_variant",
-        "missense_variant",
-        "coding_sequence_variant",
-        "start_lost",
-        "start_retained_variant",
-    },
-)
 _IN_FRAME = frozenset({"inframe_insertion", "inframe_deletion", "protein_altering_variant"})
-# The terms that follow from where a change lies.
-_BY_PLACE = frozenset(
-    term
-    for term in SEVERITY
-    if term.startswith("splice_") or term.endswith(("_UTR_variant", "_gene_variant")) or term == "intron_variant"
-)
-# A protein consequence whose first changed residue is a stop, p.(Tyr5Ter).
-_FIRST_CHANGED_IS_A_STOP = re.compile(r"p\.\(?[A-Z][a-z]{2}\d+Ter\)?$")
-# One that adds residues and then a stop, p.(Phe568delinsAspThrTer).
-_STOP_AFTER_ADDED_RESIDUES = re.compile(r"(delins|ins)([A-Z][a-z]{2})+Ter\)?$")
-_SECOND_NEW_IS_A_STOP = re.compile(r"fsTer2\)?$")
-_ADDS_RESIDUES_ONLY = re.compile(r"(_[A-Z][a-z]{2}\d+ins([A-Z][a-z]{2})+|dup)\)?$")
-_STOP_UNCHANGED = re.compile(r"p\.\(?Ter\d+=\)?$")
+# A protein consequence that ends in a stop the change makes: p.(Tyr5Ter), p.(Phe568delinsAspThrTer). A frameshift
+# that reads on to a stop ends in its distance, fsTer5, and an extension likewise.
+_ENDS_IN_A_STOP = re.compile(r"Ter\)?$")
 
 
 def difference(row: Row, reading: Reading) -> str:
     """The kinds of difference between weaver's terms and Ensembl's on one description; blank where they agree.
 
-    A kind is named for what `reading` shows happened, and accounts for particular terms one side states and the
-    other does not: the form of the protein consequence, or a change that weaver read at another position than
-    the one it is written at. Terms no kind accounts for are named themselves after `other:`, so a difference
+    A kind is named for what the protein consequence in `reading` shows, and accounts for particular terms one side
+    states and the other does not. Terms no kind accounts for are named themselves after `other:`, so a difference
     whose cause is not established stays visible and is counted apart; a row with several causes lists each.
     """
     ours, theirs = set(row.weaver.terms), set(row.ensembl.terms)
@@ -517,68 +524,16 @@ def difference(row: Row, reading: Reading) -> str:
             extra.difference_update(of_ours)
             missing.difference_update(of_theirs)
 
-    if "Met1?" in protein:
-        if "start_lost" in ours & theirs:
-            account(
-                "start codon changed: weaver states start_lost alone",
-                of_theirs=_CODING - {"start_retained_variant"},
-            )
-        if ours == {"5_prime_UTR_variant"}:
-            account(
-                "whole coding sequence left in place by a change written into the start codon: "
-                "weaver states 5_prime_UTR_variant alone",
-                of_ours=ours,
-                of_theirs=_CODING,
-            )
-    if ours == {"3_prime_UTR_variant"} and _STOP_UNCHANGED.search(protein):
-        account(
-            "protein and stop codon left as they were by a change written across the stop codon: "
-            "weaver states 3_prime_UTR_variant alone",
-            of_ours=ours,
-            of_theirs=_CODING,
-        )
-    if "frameshift_variant" in ours & theirs:
-        if _FIRST_CHANGED_IS_A_STOP.search(protein):
-            account(
-                "frameshift whose first changed residue is a stop: weaver adds stop_gained",
-                of_ours=["stop_gained"],
-            )
-        if _STOP_AFTER_ADDED_RESIDUES.search(protein):
-            account("frameshift that writes residues and then a stop: weaver adds stop_gained", of_ours=["stop_gained"])
-        if _SECOND_NEW_IS_A_STOP.search(protein):
-            account(
-                "frameshift whose second new residue is a stop: Ensembl adds stop_gained",
-                of_theirs=["stop_gained"],
-            )
+    makes_a_stop = bool(_ENDS_IN_A_STOP.search(protein))
+    if makes_a_stop and "frameshift_variant" in ours & theirs:
+        account("frameshift that makes a stop with the bases it changes: weaver adds stop_gained", ["stop_gained"])
+    if makes_a_stop and "stop_gained" in ours & theirs:
+        account("in-frame change that makes a stop: Ensembl states stop_gained alone", _IN_FRAME)
     if "delins" in protein and "inframe_insertion" in extra and "protein_altering_variant" in missing:
         account(
             "in-frame insertion that changes the residue it is written in: Ensembl states protein_altering_variant",
-            of_ours=["inframe_insertion"],
-            of_theirs=["protein_altering_variant"],
-        )
-    if "stop_gained" in ours & theirs and _FIRST_CHANGED_IS_A_STOP.search(protein):
-        account(
-            "in-frame change whose first changed residue is a stop: Ensembl states stop_gained alone",
-            of_ours=_IN_FRAME,
-        )
-    if "ext" in protein and "stop_lost" in extra:
-        account(
-            "insertion or deletion in the stop codon that loses it: Ensembl states frameshift_variant",
-            of_ours=["stop_lost"],
-            of_theirs=["frameshift_variant"],
-        )
-    if "delins" in reading.written and _ADDS_RESIDUES_ONLY.search(protein) and "protein_altering_variant" in extra:
-        account(
-            "delins that only adds residues: Ensembl states inframe_insertion",
-            of_ours=["protein_altering_variant"],
-            of_theirs=["inframe_insertion"],
-        )
-    account("NMD_transcript_variant: the transcript model carries no biotype", of_theirs=["NMD_transcript_variant"])
-    if reading.normalised != reading.written or reading.written.endswith("dup"):
-        account(
-            "insertion or deletion with more than one position: weaver reads the 3'-most in its exon",
-            of_ours=_BY_PLACE,
-            of_theirs=_BY_PLACE,
+            ["inframe_insertion"],
+            ["protein_altering_variant"],
         )
     if extra or missing:
         kinds.append(f"other: weaver {'+'.join(sorted(extra)) or '-'} / Ensembl {'+'.join(sorted(missing)) or '-'}")
@@ -715,7 +670,7 @@ def write_rows(rows: Iterable[Row], readings: Mapping[str, Reading], path: pathl
     columns = ("variant_nuc", "edit", "weaver", "weaver_without", "ensembl", "ensembl_without", "difference")
     with path.open("w", newline="") as fh:
         writer = csv.writer(fh, delimiter="\t", lineterminator="\n")
-        writer.writerow((*columns, "written", "normalised", "protein"))
+        writer.writerow((*columns, "written", "protein"))
         for row in rows:
             reading = readings.get(row.description)
             writer.writerow((
@@ -726,7 +681,7 @@ def write_rows(rows: Iterable[Row], readings: Mapping[str, Reading], path: pathl
                 ",".join(row.ensembl.terms),
                 row.ensembl.without,
                 difference(row, reading) if reading else "",
-                *(dataclasses.astuple(reading) if reading else ("", "", "")),
+                *(dataclasses.astuple(reading) if reading else ("", "")),
             ))  # fmt: skip
 
 
@@ -743,13 +698,12 @@ def main(argv: list[str] | None = None) -> None:
         "--oracle",
         type=pathlib.Path,
         required=True,
-        help="where Ensembl's answers are kept, in one directory per release of its server",
+        help="the directory Ensembl's answers are kept in; one release's answers to a directory",
     )
     parser.add_argument(
         "--kept",
-        metavar="RELEASE",
-        default=None,
-        help="compare from the answers kept under --oracle for this release, and ask the server nothing",
+        action="store_true",
+        help="compare from the answers kept under --oracle, and ask the server nothing",
     )
     parser.add_argument(
         "--report",
@@ -768,7 +722,7 @@ def main(argv: list[str] | None = None) -> None:
 
     with args.variants.open(newline="") as fh:
         descriptions = [row["variant_nuc"] for row in csv.DictReader(fh, delimiter="\t")]
-    oracle = Oracle(args.oracle, kept=args.kept)
+    oracle = Oracle(args.oracle, asks=not args.kept)
     print(f"Ensembl release {oracle.release}, {'asked' if oracle.asks else 'from the answers kept'}")
     projected = project(
         descriptions,

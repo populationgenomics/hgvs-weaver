@@ -52,8 +52,9 @@ def test_a_term_outside_ensembls_table_is_an_error() -> None:
 class _Vep(http.server.BaseHTTPRequestHandler):
     """Annotates every notation as a missense on NM_TEST.1, and refuses a batch holding one that starts with BAD.
 
-    A batch holding a notation that starts with BUSY is answered 429 the first time it is asked. Asked which
-    release it is, it reports the last number of `releases`.
+    A batch holding a notation that starts with BUSY is answered 429 the first time it is asked, and one holding a
+    notation that starts with UPGRADE moves the server to its next release. Asked which release it is, it reports
+    the last number of `releases`.
     """
 
     requests: list[list[str]]
@@ -72,6 +73,8 @@ class _Vep(http.server.BaseHTTPRequestHandler):
         notations = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["hgvs_notations"]
         self.requests.append(notations)
         unread = [notation for notation in notations if notation.startswith("BAD")]
+        if any(notation.startswith("UPGRADE") for notation in notations):
+            self.releases.append(self.releases[-1] + 1)
         if any(notation.startswith("BUSY") for notation in notations) and self.requests.count(notations) == 1:
             self.send_response(429)
             self.send_header("Retry-After", "0")
@@ -157,32 +160,55 @@ def test_an_answer_kept_on_disk_is_not_asked_for_again(
     assert sorted(annotations) == notations
 
 
-def test_an_answer_kept_for_another_release_of_the_server_is_asked_for_again(
+def test_answers_kept_for_another_release_of_the_server_are_not_read_as_this_releases(
     tmp_path: pathlib.Path,
     vep: Server,
 ) -> None:
     notations = ["NC_T.1:g.1A>G"]
     consequences.fetch(consequences.Oracle(tmp_path, base=vep.base, pause=0), notations, threads=1)
-    assert len(vep.requests) == 1, "the first fetch asks once"
     vep.releases.append(117)
 
+    with pytest.raises(RuntimeError, match=r"'release': '116'.*'release': '117'"):
+        consequences.fetch(consequences.Oracle(tmp_path, base=vep.base, pause=0), notations, threads=1)
+
+    assert vep.requests == [notations]
+
+
+def test_answers_kept_for_other_options_of_the_request_are_not_read_as_these(
+    tmp_path: pathlib.Path,
+    vep: Server,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    notations = ["NC_T.1:g.1A>G"]
     consequences.fetch(consequences.Oracle(tmp_path, base=vep.base, pause=0), notations, threads=1)
+    monkeypatch.setattr(consequences, "VEP_OPTIONS", "merged=1")
 
-    assert vep.requests == [notations, notations]
-    assert sorted(path.name for path in tmp_path.iterdir()) == ["116", "117"]
+    with pytest.raises(RuntimeError, match="'options': 'merged=1'"):
+        consequences.fetch(consequences.Oracle(tmp_path, base=vep.base, pause=0), notations, threads=1)
 
 
-def test_the_answers_kept_for_a_release_are_read_without_asking_the_server(
+def test_a_server_that_changes_release_while_it_is_asked_is_an_error(
+    tmp_path: pathlib.Path,
+    vep: Server,
+) -> None:
+    oracle = consequences.Oracle(tmp_path, base=vep.base, pause=0)
+
+    with pytest.raises(RuntimeError, match="from release 116 to 117 while it was asked"):
+        consequences.fetch(oracle, ["UPGRADE:g.1A>G"], threads=1)
+
+
+def test_the_answers_kept_are_read_without_asking_the_server(
     tmp_path: pathlib.Path,
     vep: Server,
 ) -> None:
     notations = ["NC_T.1:g.1A>G", "NC_T.1:g.3A>G"]
     consequences.fetch(consequences.Oracle(tmp_path, base=vep.base, pause=0), notations, threads=1)
     vep.releases.append(117)
-    kept = consequences.Oracle(tmp_path, kept="116", base="http://127.0.0.1:1", pause=0)
+    kept = consequences.Oracle(tmp_path, asks=False, base="http://127.0.0.1:1", pause=0)
 
     annotations, _ = consequences.fetch(kept, notations, threads=1)
 
+    assert kept.release == "116"
     assert sorted(annotations) == notations
 
 
@@ -191,7 +217,7 @@ def test_a_notation_the_kept_answers_leave_out_is_an_error(
     vep: Server,
 ) -> None:
     consequences.fetch(consequences.Oracle(tmp_path, base=vep.base, pause=0), ["NC_T.1:g.1A>G"], threads=1)
-    kept = consequences.Oracle(tmp_path, kept="116", base=vep.base, pause=0)
+    kept = consequences.Oracle(tmp_path, asks=False, base=vep.base, pause=0)
 
     with pytest.raises(RuntimeError, match=r"1 of 2 genomic descriptions have no answer kept .* NC_T\.1:g\.3A>G"):
         consequences.fetch(kept, ["NC_T.1:g.1A>G", "NC_T.1:g.3A>G"], threads=1)
@@ -199,9 +225,9 @@ def test_a_notation_the_kept_answers_leave_out_is_an_error(
     assert len(vep.requests) == 1
 
 
-def test_a_release_no_answers_are_kept_for_is_an_error(tmp_path: pathlib.Path) -> None:
-    with pytest.raises(FileNotFoundError, match="release 115"):
-        consequences.Oracle(tmp_path, kept="115")
+def test_a_directory_that_keeps_no_answers_is_an_error_when_the_server_is_not_asked(tmp_path: pathlib.Path) -> None:
+    with pytest.raises(FileNotFoundError, match="no answers"):
+        consequences.Oracle(tmp_path, asks=False)
 
 
 def test_a_notation_added_to_those_kept_is_asked_alone(
@@ -241,9 +267,8 @@ def row(description: str, ours: tuple[str, ...], theirs: tuple[str, ...], withou
     )
 
 
-def reading(written: str, protein: str, normalised: str | None = None) -> consequences.Reading:
-    """A reading of `written`, at its 3'-most position unless `normalised` says where that is."""
-    return consequences.Reading(written, normalised or written, protein)
+def reading(written: str, protein: str) -> consequences.Reading:
+    return consequences.Reading(written, protein)
 
 
 def test_the_report_counts_substitutions_apart_from_insertions_and_deletions(
@@ -298,22 +323,34 @@ def test_a_difference_with_no_established_cause_is_other_and_named_by_its_terms(
     assert kind == "other: weaver synonymous_variant / Ensembl missense_variant"
 
 
-def test_a_stop_gained_beside_a_frameshift_is_named_for_the_first_changed_residue() -> None:
-    kind = consequences.difference(
-        row("NM_T.1:c.7del", ("stop_gained", "frameshift_variant"), ("frameshift_variant",)),
-        reading("NM_T.1:c.7del", "NP_T.1:p.(Tyr3Ter)"),
-    )
-
-    assert kind == "frameshift whose first changed residue is a stop: weaver adds stop_gained"
-
-
-def test_a_stop_gained_beside_a_frameshift_that_first_adds_residues_is_another_kind() -> None:
+@pytest.mark.parametrize("protein", ["NP_T.1:p.(Tyr3Ter)", "NP_T.1:p.(Tyr3delinsTrpValTer)"])
+def test_a_stop_gained_beside_a_frameshift_is_named_for_the_stop_the_protein_consequence_ends_in(protein: str) -> None:
     kind = consequences.difference(
         row("NM_T.1:c.7_8insGGGTAA", ("stop_gained", "frameshift_variant"), ("frameshift_variant",)),
-        reading("NM_T.1:c.7_8insGGGTAA", "NP_T.1:p.(Tyr3delinsTrpValTer)"),
+        reading("NM_T.1:c.7_8insGGGTAA", protein),
     )
 
-    assert kind == "frameshift that writes residues and then a stop: weaver adds stop_gained"
+    assert kind == "frameshift that makes a stop with the bases it changes: weaver adds stop_gained"
+
+
+def test_an_in_frame_term_beside_a_stop_gained_is_named_for_ensembls_stop_gained_alone() -> None:
+    kind = consequences.difference(
+        row("NM_T.1:c.7_12del", ("stop_gained", "inframe_deletion"), ("stop_gained",)),
+        reading("NM_T.1:c.7_12del", "NP_T.1:p.(Tyr3_Gly5delinsTer)"),
+    )
+
+    assert kind == "in-frame change that makes a stop: Ensembl states stop_gained alone"
+
+
+def test_an_insertion_in_frame_that_ensembl_calls_protein_altering_is_named_for_the_changed_residue() -> None:
+    kind = consequences.difference(
+        row("NM_T.1:c.5_6insTGA", ("inframe_insertion",), ("protein_altering_variant",)),
+        reading("NM_T.1:c.5_6insTGA", "NP_T.1:p.(Lys2delinsAsnGlu)"),
+    )
+
+    assert kind == (
+        "in-frame insertion that changes the residue it is written in: Ensembl states protein_altering_variant"
+    )
 
 
 def test_a_stop_gained_the_protein_consequence_does_not_show_is_other() -> None:
@@ -336,36 +373,9 @@ def test_a_difference_with_two_causes_names_both() -> None:
     )
 
     assert kind == (
-        "frameshift whose first changed residue is a stop: weaver adds stop_gained; "
-        "insertion or deletion with more than one position: weaver reads the 3'-most in its exon"
+        "frameshift that makes a stop with the bases it changes: weaver adds stop_gained; "
+        "other: weaver splice_region_variant / Ensembl -"
     )
-
-
-def test_a_start_codon_difference_is_named_for_weavers_choice() -> None:
-    kind = consequences.difference(
-        row("NM_T.1:c.2del", ("start_lost",), ("frameshift_variant", "start_lost")),
-        reading("NM_T.1:c.2del", "NP_T.1:p.(Met1?)"),
-    )
-
-    assert kind == "start codon changed: weaver states start_lost alone"
-
-
-def test_a_start_retained_variant_of_ensembls_is_not_taken_for_the_start_codon_choice() -> None:
-    kind = consequences.difference(
-        row("NM_T.1:c.2del", ("start_lost",), ("start_retained_variant", "start_lost")),
-        reading("NM_T.1:c.2del", "NP_T.1:p.(Met1?)"),
-    )
-
-    assert kind == "other: weaver - / Ensembl start_retained_variant"
-
-
-def test_a_change_read_at_another_position_than_it_is_written_at_is_named_for_that() -> None:
-    kind = consequences.difference(
-        row("NM_T.1:c.222del", ("frameshift_variant",), ("frameshift_variant", "splice_region_variant")),
-        reading("NM_T.1:c.222del", "NP_T.1:p.(Pro75ArgfsTer6)", normalised="NM_T.1:c.224del"),
-    )
-
-    assert kind == "insertion or deletion with more than one position: weaver reads the 3'-most in its exon"
 
 
 def test_a_delins_difference_in_the_terms_of_place_is_other() -> None:

@@ -16,14 +16,16 @@ Three decisions shape it.
   from the bases that differ between the reference and the edited sequence, so every way of writing one change has one
   answer.
 - A change whose terms that reading does not settle is refused with a typed reason. No fallback term is returned in its
-  place.
+  place. The rules answer the plain cases only: an application that gets a refusal can analyse the change itself, and it
+  cannot tell a term that was guessed from one that was read.
 - The terms are Ensembl's, and where weaver's reading of a change differs from Ensembl's the difference is a recorded
   choice.
 
-On the 98,424 ClinVar descriptions that Ensembl VEP 116 annotates on the same transcript version, weaver refuses 19. It
-states the same set of terms for 92,623 of the 92,624 substitutions it answers and for 94.8% of the insertions and
-deletions. Most of the differences come from one recorded choice: a frameshift whose first changed residue is a stop is
-also a `stop_gained` ([Appendix](#appendix-agreement-with-ensembl-vep)).
+On the 98,424 ClinVar descriptions that Ensembl VEP 116 annotates on the same transcript version, weaver refuses 314,
+most of them in an exon aligned to the genome with a gap. It states the same set of terms for every substitution it
+answers and for 94.9% of the insertions and deletions. Most of the differences come from one recorded choice: a
+frameshift that makes a stop with the bases it changes is also a `stop_gained`
+([Appendix](#appendix-agreement-with-ensembl-vep)).
 
 ## Background
 
@@ -71,9 +73,9 @@ VEP reports `splice_region_variant` only where none of the donor, acceptor, fift
 
 ### One change, however it is spelled
 
-One change can be written in several ways. `c.4del`, `c.6del` and `c.4_5delinsA` all take one A out of a run of three,
-and `c.7+1dup` and `c.7_7+1insG` both put a G before an intron that starts with G. A caller who gets a term for one
-spelling and a refusal for another cannot tell which to believe, so the terms are read from the change itself.
+One change can be written in several ways. `c.14del`, `c.16del` and `c.14_15delinsA` all take one A out of a run of
+three, and `c.7+1dup` and `c.7_7+1insG` both put a G before an intron that starts with G. A caller who gets a term for
+one spelling and a refusal for another cannot tell which to believe, so the terms are read from the change itself.
 
 The change is the bases that differ between the reference and the edited sequence. A delins that writes some bases back
 as they were changes only the others: `c.7+4_7+6delinsCGC` on an intron that reads `GTAAGT` rewrites `+4` and `+6` and
@@ -95,15 +97,20 @@ is the same everywhere.
   a base ends up in the transcript depends on how the transcript is then spliced.
 
 What the change does to the protein is read from the edited transcript's codons, by the same code that predicts the `p.`
-description. Where translation starts decides how. A change whose 3'-most position lies past the start codon leaves
-translation starting where it did, and is read by its codons: `c.-2_5dup` is a frameshift. A change that reaches no
-further than the start codon and leaves the whole coding sequence as it was, with more or fewer bases before it, is a
-`5_prime_UTR_variant` and never `start_lost`: `c.-1del` before a start codon whose first base repeats the base before it
-removes one base of the 5'UTR. Any other change to the start codon is `start_lost`. At the other end, a change after
-which the record still reads everything through the stop codon is a `3_prime_UTR_variant`.
+description. A substitution, or a delins of as many bases as it replaces, is read wherever it lies: in the start codon
+it is `start_lost`, and in the stop codon `stop_lost` or `stop_retained_variant`. A change of the transcript's length is
+read by its codons only where no spelling of it touches the start codon or the stop codon, or abuts one. At the two
+codons the reading would have to settle where translation then starts and ends, and `c_to_p` answers such changes with
+`p.(Met1?)`, an extension or an unchanged protein. They are refused ([Refusals](#refusals)). In a UTR, clear of the
+codons, a length change has the UTR's term.
 
-`stop_retained_variant` is stated for a change in the stop codon that leaves the protein and its stop as they were.
-`start_retained_variant` is never stated: a change that leaves the first codon in place lies before it or after it.
+With that, the terms about the protein agree in kind with the `p.` description wherever both are stated: a frameshift
+term beside a frameshift, `stop_gained` where the description ends in a stop, `synonymous_variant` beside `=`, an
+in-frame term where residues are gained or lost with no shift. A test tries every small change around the coding
+sequences of six records and holds each answer to that.
+
+`start_retained_variant` is never stated: a substitution in the start codon changes it, and a change of length there is
+refused.
 
 ### Location terms
 
@@ -129,9 +136,9 @@ For a change in the coding sequence, the term follows from what the reading find
 
 | The reading finds                                                             | Term                       |
 | :---------------------------------------------------------------------------- | :------------------------- |
-| the start codon changed                                                       | `start_lost`               |
+| the start codon changed, by bases written as others                           | `start_lost`               |
 | the protein unchanged, by bases written as others                             | `synonymous_variant`       |
-| the protein unchanged, by a change in the stop codon                          | `stop_retained_variant`    |
+| the protein unchanged, by bases of the stop codon written as others           | `stop_retained_variant`    |
 | as many bases written as replaced, one residue or more changed                | `missense_variant`         |
 | a stop made before the reference's                                            | `stop_gained`              |
 | the reference's stop no longer read, nothing before it changed                | `stop_lost`                |
@@ -141,20 +148,20 @@ For a change in the coding sequence, the term follows from what the reading find
 | bases replaced by another number of bases, the difference a multiple of three | `protein_altering_variant` |
 
 `stop_gained` is stated beside `frameshift_variant`, `inframe_insertion`, `inframe_deletion` or
-`protein_altering_variant` where the insertion or deletion makes the stop.
+`protein_altering_variant` where the insertion or deletion makes the stop. The rows for bases added or removed hold
+clear of the start codon and the stop codon.
 
 ### Refusals
 
 The product principle is an answer or an error, never a guess. Each refusal below is a change weaver can read, and whose
-terms depend on something it does not know.
+terms depend on something it does not know, or would take rules too intricate to trust.
 
 - **Across an exon border.** A change that covers exon bases and intron bases, one that can be written on either side of
   the border, or an insertion between an exon's last base and the base beyond it, changes how the transcript is spliced,
   and the terms follow from the splicing. VEP reports the windows it overlaps together with `coding_sequence_variant`. A
-  range written from one exon into the next is the genomic range, intron included; a delins that writes its exon bases
-  back is the deletion of the intron and is answered as that. An insertion written between two exons names no one place
-  on the genome. The transcript's first and last bases are borders too: an insertion there is in the transcript or in
-  its flank, and nothing says which.
+  range written from one exon into the next is the genomic range, intron included, and is refused as it is written,
+  whatever a delins over it writes back. The transcript's first and last bases are borders too: an insertion there is in
+  the transcript or in its flank, and nothing says which.
 - **A whole exon.** A change that removes every base of an exon, with or without the introns around it.
 - **A short intron.** Ensembl takes an intron of thirteen bases or fewer for an artefact of the placement and reads a
   change in it as exonic, so a splice term there would mean something else than it does in Ensembl's answers. A change
@@ -162,15 +169,18 @@ terms depend on something it does not know.
 - **Positions that differ.** An insertion or deletion in a repeat inside an intron or a flank whose positions do not
   have the same terms: one T of a run that covers the eighteenth and the seventeenth base before an intron's end is
   outside the polypyrimidine tract at one position and inside it at the other.
-- **Across the start codon.** A change that alters the 5'UTR and the coding sequence together and leaves the start codon
-  in place: the protein consequence is `p.?`, which says nothing of the coding base.
-- **Across the stop codon.** A change that alters the stop codon so that the stop is lost and also changes a residue
-  before it, or an insertion or deletion at the stop codon that changes the protein and neither loses the stop nor only
-  adds residues in frame before it. Whether the frame is kept means nothing once the count of bases includes the stop
-  codon or the 3'UTR.
-- **An alignment gap.** A change that touches bases only one of the transcript record and the genome holds is not one
-  change on both sequences. Where such bases lie between a change and an exon border, the change is beside the border on
-  one sequence and not on the other, and `splice_region_variant` cannot be decided.
+- **Across the start codon.** A change of the transcript's length that touches the start codon, or that some spelling
+  brings to touch or abut it: `c.-1dup` before a start codon that follows an A is also `c.1dup`. A change that alters
+  bases on both sides of the coding sequence's first base is refused with it. Where translation then starts is not
+  predicted.
+- **Across the stop codon.** A change of the transcript's length that touches the stop codon, or that some spelling
+  brings to touch or abut it. A length change further inside the coding sequence that leaves every residue before the
+  stop as it was is refused with it: its `p.` description is an unchanged protein or an extension. So is a change of as
+  many bases as it replaces that loses the stop and also changes a residue before it.
+- **An alignment gap.** An exon aligned to the genome with a gap holds bases that only one of the transcript record and
+  the genome has, so a base of it is not at one distance from the exon's borders on both. Every change in such an exon
+  is refused, and so is a change in an intron that could be written into it. An exon that differs from the genome in a
+  base and has no gap is read on the record.
 - **A stop codon the reference reads through.** A coding sequence with an in-frame `TAG` or `TAA` before its stop is a
   read-through isoform. The protein reading follows a selenocysteine `TGA` into the edited sequence and no other stop
   codon ([Open questions](#open-questions)), so a coding change on such a transcript is refused.
@@ -178,6 +188,10 @@ terms depend on something it does not know.
   transcript model declares a last codon that is not a stop. A change is refused when its terms depend on the missing
   codon: a coding change, a position numbered from the missing codon, a change after a coding sequence whose end is not
   known. A change in an intron, in the UTR at the other end, or in a flank is answered.
+- **A mitochondrial transcript.** The protein reading uses the standard genetic code, and a transcript on the
+  mitochondrial genome is translated by another. Every change on a transcript placed on `NC_012920` or `NC_001807`, the
+  RefSeq records of the human mitochondrial genome, is refused. A RefSeq store holds no such transcript; an Ensembl
+  store holds thirteen coding ones.
 - **Beyond the flank.** A change more than 5,000 bases from the transcript has no term on it.
 - **A cis allele.** Its members are read one at a time; what they do together is not a set of terms.
 
@@ -205,16 +219,20 @@ a value a caller can match on.
 - **Shifting an intronic change to one position.** The 3' rule on the genome and the 3' rule on the transcript point
   opposite ways on a minus-strand gene, and weaver's `normalize` does not move an intronic description. With no rule of
   its own to follow, weaver states the terms that hold at every position and refuses the rest.
+- **Reading a length change at the start codon or the stop codon.** An earlier design read a change past the start codon
+  by its codons, took one that left the whole coding sequence in place for a change of the UTR, and stated `stop_lost`
+  or an in-frame term at the stop codon. Each rule answered a few changes, and some of the answers were wrong: a
+  duplication in the 5'UTR was a frameshift, and an insertion that left the protein as it was was one too. Two refusals
+  took the place of those rules.
+- **Answering in an exon aligned with a gap, clear of the gap.** Telling that the gap lay neither in a change nor
+  between it and an exon border took a walk of the alignment for every position of the change, and a second set of
+  coordinates. 1,440 of 1.2 million pairs fall in such an exon.
 - **Ensembl's terms at an exon border.** Stating `splice_donor_variant` with `coding_sequence_variant` for a deletion
   across a border would agree with VEP. It names where the change is and leaves what it does unsaid, in a form a caller
   cannot tell from an answer.
 
 ## Open questions
 
-- **Mitochondrial transcripts.** The protein reading uses the standard genetic code, and a transcript model does not say
-  which code its record is translated by. A transcript on the mitochondrial genome is therefore read wrongly, here and
-  in `c_to_p`. A RefSeq store holds no such transcripts; an Ensembl store holds thirteen coding ones. Refusing them
-  needs a field in the transcript model.
 - **A change that can be written on either side of an exon border.** It is refused in every spelling, which is
   consistent and costs 613 of the 113,225 insertions and deletions of the second comparison below. Most are a
   duplication or deletion of an exon's last base where the intron starts with the same base. Ensembl answers them by the
@@ -232,20 +250,20 @@ The comparison is run by `python -m weaver.cli.consequences` over the store and 
 put to Ensembl's public REST server over its RefSeq transcripts, and the terms are compared where Ensembl annotates the
 same transcript at the same version. The numbers below are from Ensembl release 116, asked on 18 December 2026, against
 the store of RefSeq annotation RS_2024_08 with the historical set under it. The command keeps the server's answers in a
-directory named for the release and can compare from them again without asking; a later release is asked afresh, and its
-answers can differ.
+directory, each with the server, the release and the options it was asked of, and can compare from them again without
+asking. It refuses a directory whose answers were asked of another release.
 
 Of the 100,000 descriptions, 99,276 project to the genome; the rest are on transcripts the store does not hold. Ensembl
 states terms on the description's own transcript and version for 98,424 of them. It annotates only another version for
 22, does not hold the transcript for 407, and returns nothing for 423, which are repeats and identities that weaver does
 not give terms either.
 
-|                           | Substitutions    | Insertions, deletions, duplications, delins |
-| :------------------------ | :--------------- | :------------------------------------------ |
-| Compared                  | 92,625           | 5,799                                       |
-| Refused by weaver         | 1                | 18                                          |
-| The same set of terms     | 92,623 (99.999%) | 5,479 (94.78%)                              |
-| The same most severe term | 92,624 (100%)    | 5,495 (95.05%)                              |
+|                           | Substitutions | Insertions, deletions, duplications, delins |
+| :------------------------ | :------------ | :------------------------------------------ |
+| Compared                  | 92,625        | 5,799                                       |
+| Refused by weaver         | 253           | 61                                          |
+| The same set of terms     | 92,372 (100%) | 5,446 (94.91%)                              |
+| The same most severe term | 92,372 (100%) | 5,460 (95.16%)                              |
 
 ClinVar's descriptions in this sample are nearly all in coding sequence, so that table says little about introns, UTRs
 and non-coding transcripts. A second comparison projects each genomic description onto every RefSeq transcript Ensembl
@@ -253,110 +271,99 @@ annotates for it and reads the terms from the projection, which is the route an 
 takes. Ensembl annotates 1,264,889 pairs of a variant and a transcript; the store holds the transcript at that version
 for 1,236,748.
 
-|                           | Substitutions        | Insertions, deletions, duplications, delins |
-| :------------------------ | :------------------- | :------------------------------------------ |
-| Compared                  | 1,123,523            | 113,225                                     |
-| Not answered by weaver    | 79                   | 800                                         |
-| The same set of terms     | 1,123,439 (99.9996%) | 107,596 (95.70%)                            |
-| The same most severe term | 1,123,444 (100%)     | 108,062 (96.12%)                            |
+|                           | Substitutions    | Insertions, deletions, duplications, delins |
+| :------------------------ | :--------------- | :------------------------------------------ |
+| Compared                  | 1,123,523        | 113,225                                     |
+| Not answered by weaver    | 1,439            | 1,083                                       |
+| The same set of terms     | 1,122,084 (100%) | 107,391 (95.76%)                            |
+| The same most severe term | 1,122,084 (100%) | 107,843 (96.17%)                            |
 
-The shares are of the pairs weaver answers. In the second comparison, every substitution weaver answers has Ensembl's
-most severe term, and all but 5 have its whole set of terms: the 5 are one variant on five transcripts, the last row of
-[the pairs with no established kind](#differences-with-no-established-kind). The 79 substitutions and 800 insertions and
-deletions weaver does not answer are listed [below](#what-weaver-does-not-answer).
+The shares are of the pairs weaver answers. In both comparisons every substitution weaver answers has Ensembl's whole
+set of terms. What weaver does not answer is listed [below](#what-weaver-does-not-answer).
 
 ### Kinds of difference
 
-The command gives a difference its kind from what weaver read, not from the terms alone: the protein consequence of the
-description, and whether weaver read the change at another position than the one it is written at. Counts are for the
-description's own transcript, then for every transcript. A pair with two causes is counted under each.
+The command gives a difference its kind from the protein consequence weaver reads for the description, where that
+settles the cause. Counts are for the description's own transcript, then for every transcript. A pair with two causes is
+counted under each.
 
-| Kind                                                                                                 | Own | Every | Cause                |
-| :--------------------------------------------------------------------------------------------------- | --: | ----: | :------------------- |
-| A frameshift whose first changed residue is a stop, `p.(Tyr5Ter)`: weaver adds `stop_gained`         | 248 | 4,024 | a choice of weaver's |
-| A frameshift that writes residues and then a stop, `p.(Tyr5delinsTrpTer)`: weaver adds `stop_gained` |  10 |    71 | a choice of weaver's |
-| An insertion or deletion with more than one position: weaver reads the 3'-most in its exon           |  10 |   412 | a choice of weaver's |
-| An insertion in frame that changes the residue it is written in: Ensembl, `protein_altering_variant` |  15 |   147 | a choice of weaver's |
-| An in-frame change whose first changed residue is a stop: Ensembl states `stop_gained` alone         |   4 |    50 | Ensembl's behaviour  |
-| A change to the start codon, `p.(Met1?)`: weaver states `start_lost` alone                           |   7 |    32 | a choice of weaver's |
-| A change across the stop codon that leaves the protein, `p.(Ter757=)`: weaver, `3_prime_UTR_variant` |   1 |    28 | a choice of weaver's |
-| A delins that only adds residues: Ensembl states `inframe_insertion`                                 |   2 |    16 | a choice of weaver's |
-| An insertion or deletion in the stop codon that loses it: Ensembl states `frameshift_variant`        |   2 |    15 | a choice of weaver's |
-| A frameshift whose second new residue is a stop, `fsTer2`: Ensembl adds `stop_gained`                |   1 |     6 | a choice of weaver's |
-| A change written into the start codon that leaves the coding sequence: weaver, `5_prime_UTR_variant` |   0 |     2 | a choice of weaver's |
+| Kind                                                                                                                         | Own | Every | Cause                |
+| :--------------------------------------------------------------------------------------------------------------------------- | --: | ----: | :------------------- |
+| A frameshift that makes a stop with the bases it changes, `p.(Tyr5Ter)` or `p.(Tyr5delinsTrpTer)`: weaver adds `stop_gained` | 258 | 4,094 | a choice of weaver's |
+| An insertion in frame that changes the residue it is written in: Ensembl, `protein_altering_variant`                         |  15 |   147 | a choice of weaver's |
+| An in-frame change that makes a stop: Ensembl states `stop_gained` alone                                                     |   4 |    50 | Ensembl's behaviour  |
 
-Each choice has its entry in [`choices.md`](choices.md#consequence-terms). Three rows need a word more.
+Each choice has its entry in [`choices.md`](choices.md#consequence-terms). Ensembl has no one answer for the first kind:
+of the 5,446 pairs on every transcript for which weaver states `stop_gained` beside `frameshift_variant`, it states both
+terms for 1,352 and `frameshift_variant` alone for the 4,094 of the table. What separates the two was not established.
+For an in-frame deletion or delins that leaves a stop at the junction, such as `NM_001003679.3:c.286_289delinsT`, weaver
+states `stop_gained` with the in-frame term and Ensembl `stop_gained` alone.
 
-- The third row is the rule for a repeat. In 373 of its 412 pairs the genomic description, projected onto the
-  transcript, is not at its 3'-most position there; 368 of those are duplications. Ensembl reads the change where its
-  input puts it and weaver at the other end of the repeat, and one of the two is in the three exon bases beside an
-  intron. In the other 39 the description is a duplication at its 3'-most position. A duplication always has a second
-  position, before the bases it copies, and on all 39 the two sides differ in `splice_region_variant`.
-- For an in-frame deletion or delins that leaves a stop at the junction, such as `NM_001003679.3:c.286_289delinsT`,
-  weaver states `stop_gained` with the in-frame term and Ensembl `stop_gained` alone.
-- `NM_000249.4:c.2271_*3dup` copies the end of the coding sequence, the stop codon and three bases of the 3'UTR, and the
-  copy goes in after those three bases. The record still reads the whole coding sequence and its stop, so weaver states
-  `3_prime_UTR_variant`. Ensembl reads the copy before the range and states `inframe_insertion` and
-  `coding_sequence_variant`. The 28 pairs are this one variant on 28 transcripts.
+### Differences of no established kind
 
-### Differences with no established kind
+The command does not give a kind to a difference it cannot tie to the protein consequence. These are all of them, named
+by the terms one side states and the other does not: 16 pairs on the description's own transcript and 462 on every
+transcript.
 
-The command does not give a kind to a difference it cannot trace to a cause. These are all of them: 4 pairs on the
-description's own transcript and 34 on every transcript, from six variants.
+| Own | Every | Example                                           | weaver alone                  | Ensembl alone                                                             |
+| --: | ----: | :------------------------------------------------ | :---------------------------- | :------------------------------------------------------------------------ |
+|   9 |   408 | `NM_000218.3:c.1029_1031dup`                      | `splice_region_variant`       | nothing more                                                              |
+|   2 |    21 | `NM_000051.4:c.3147_3153delinsTTGCATTTTTTTA`      | `splice_region_variant`       | `intron_variant`, `splice_donor_5th_base_variant`, `splice_donor_variant` |
+|   2 |    16 | `NM_001193503.2:c.660delinsATCC`                  | `protein_altering_variant`    | `inframe_insertion`                                                       |
+|   2 |     8 | `NM_000118.4:c.222delC`                           | nothing more                  | `splice_region_variant`                                                   |
+|   1 |     6 | `NM_000440.3:c.1651_1652insCATG`                  | nothing more                  | `stop_gained`                                                             |
+|   0 |     3 | `NM_001367459.1:c.1891+6_1891+9delinsCTCCAGAAAGG` | `splice_donor_region_variant` | `splice_donor_5th_base_variant`, `splice_donor_variant`                   |
 
-| Pairs | Example                                           | weaver                        | Ensembl                                                                   |
-| ----: | :------------------------------------------------ | :---------------------------- | :------------------------------------------------------------------------ |
-|    21 | `NM_000051.4:c.3147_3153delinsTTGCATTTTTTTA`      | `splice_region_variant`       | `splice_donor_variant`, `splice_donor_5th_base_variant`, `intron_variant` |
-|     4 | `NM_000390.4:c.42_47delinsGGGAA`                  | `splice_region_variant`       | no splice term                                                            |
-|     3 | `NM_001367459.1:c.1891+6_1891+9delinsCTCCAGAAAGG` | `splice_donor_region_variant` | `splice_donor_variant`, `splice_donor_5th_base_variant`                   |
-|     1 | `NM_001289071.2:c.2_9dup`                         | no start term                 | `start_retained_variant`                                                  |
-|     5 | `NM_001164277.2:c.526T>C`                         | no splice term                | `splice_region_variant`                                                   |
+What is known of each, most pairs first:
 
-The columns give the terms one side states and the other does not; the coding terms agree, but for the fourth row's
-`stop_gained`, which is the first kind above. What is known of each:
-
-- The first row is two variants, each a delins that ends at an exon's last base and writes more bases than it replaces.
-  Ensembl's terms are those of the six intron bases after the range, which fits a reading that lays the written bases
-  over the reference from the range's first base on. This was not checked in Ensembl's code.
-- `NM_000390.4:c.42_47delinsGGGAA` replaces `AGGGAC` in an exon that ends at c.49, so it rewrites c.47, the third base
-  from the border. Why Ensembl states no `splice_region_variant` is not known.
-- The third row is a delins of the sixth to the ninth base of an intron, on three transcripts. Ensembl states the donor
-  and its fifth base, which the range does not cover. The cause is not known.
-- `NM_001289071.2:c.2_9dup` copies eight bases from the start codon's second base on, and the copy goes in after the
-  start codon, which stays as it was. weaver reads a frameshift whose first changed residue is a stop.
-- `NM_001164277.2:c.526T>C` lies two bases before a genome base its transcript record lacks. Ensembl models that base as
-  an intron of one base and states `splice_region_variant`; weaver reads an exon aligned with a gap as one exon. The
-  same variant is the row on five transcripts.
+- `splice_region_variant` stated by weaver alone, and the fewer pairs where Ensembl alone states it, are insertions and
+  deletions in a repeat, most of them duplications. The likely cause is the rule for a repeat: weaver reads the change
+  at its 3'-most position in the exon, Ensembl where its input puts it, and one of the two is in the three exon bases
+  beside an intron. The command does not check this pair by pair.
+- The delins with Ensembl's `splice_donor_variant` are two variants, each a delins that ends at an exon's last base and
+  writes more bases than it replaces. Ensembl's terms are those of the six intron bases after the range, which fits a
+  reading that lays the written bases over the reference from the range's first base on. This was not checked in
+  Ensembl's code.
+- A delins that only adds residues is an `inframe_insertion` to Ensembl and a `protein_altering_variant` to weaver,
+  which names a change by the bases it adds and removes.
+- Ensembl's `stop_gained` beside a frameshift is `NM_000440.3:c.1651_1652insCATG`, `p.(Lys551ThrfsTer2)`: the second new
+  residue is a stop, which weaver leaves to the frameshift.
+- `NM_001367459.1:c.1891+6_1891+9delinsCTCCAGAAAGG` is a delins of the sixth to the ninth base of an intron. Ensembl
+  states the donor and its fifth base, which the range does not cover. The cause is not known.
 
 ### What weaver does not answer
 
-On the description's own transcript weaver refuses 19 of 98,424. Seventeen are insertions or deletions that can be
-written on either side of an exon border, or insertions at one: eleven duplications of an exon's last base or bases,
-such as `NM_000203.5:c.164dup`, three deletions such as `NM_000548.5:c.2358_2359del`, and three insertions such as
-`NM_001407571.1:c.4462_4462+1insA`. `NM_000179.3:c.4070_*5del` is a deletion from the last codons through the stop
-codon. `NM_001405666.3:c.4875C>G` is in an exon that starts with 849 bases GRCh38 lacks, so the change is the second
-base of the exon on the genome and the 850th on the record.
+On the description's own transcript weaver refuses 314 of 98,424: 253 substitutions and 61 insertions and deletions.
 
-On every transcript it leaves 879 of 1,236,748 pairs unanswered:
+- 267 lie in an exon aligned to the genome with a gap. `NM_001405666.3:c.4875C>G` is in an exon that starts with 849
+  bases GRCh38 lacks, so the change is the second base of the exon on the genome and the 850th on the record.
+- 19 are changes of length at the start codon, such as `NM_000517.6:c.1del` and `NM_000033.4:c.-16_10del`.
+- 17 can be written on either side of an exon border, or are insertions at one: duplications of an exon's last base or
+  bases, such as `NM_000203.5:c.164dup`, deletions such as `NM_000548.5:c.2358_2359del`, and insertions such as
+  `NM_001407571.1:c.4462_4462+1insA`.
+- 11 are changes of length at the stop codon, such as `NM_000179.3:c.4070_*5del` and `NM_000249.4:c.2271_*3dup`.
+
+On every transcript it leaves 2,522 of 1,236,748 pairs unanswered:
 
 | Reason                                                                      | Pairs |
 | :-------------------------------------------------------------------------- | ----: |
+| An exon aligned to the genome with a gap                                    | 1,440 |
 | Across an exon border, or written on either side of one                     |   613 |
+| A change of length at the stop codon                                        |   144 |
 | Positions in an intron or a flank that differ in their terms                |   142 |
+| A change of length at the start codon                                       |    99 |
 | The projection onto the transcript failed                                   |    38 |
-| Across the stop codon                                                       |    37 |
 | The variant is on a scaffold, and the store places the transcript elsewhere |    23 |
 | A coding sequence that reads through a stop codon                           |    20 |
-| An alignment gap                                                            |     3 |
 | An open coding sequence                                                     |     2 |
 | Beyond the flank by the store's placement, within it by Ensembl's           |     1 |
 
-The 38 failed projections are on four `XM_` transcripts whose coding sequence is open at its 5' end: no position can be
-numbered from a start codon the record lacks. The 23 are variants on an alternate scaffold (`NT_` or `NW_`) and five
-transcripts that the store places on the chromosome; the projection reads the chromosome at the scaffold's coordinate
-and stops at a base that is not the one written. The last row is `NC_000001.11:g.41584672T>A` on `NM_001415000.1`: the
-store places one exon of that transcript, and the variant is 44,077 bases past it, where Ensembl places the whole
-transcript and has the variant downstream of it.
+The failed projections are on four `XM_` transcripts whose coding sequence is open at its 5' end: no position can be
+numbered from a start codon the record lacks. The variants on a scaffold are on an alternate scaffold (`NT_` or `NW_`)
+and five transcripts that the store places on the chromosome; the projection reads the chromosome at the scaffold's
+coordinate and stops at a base that is not the one written. The last row is `NC_000001.11:g.41584672T>A` on
+`NM_001415000.1`: the store places one exon of that transcript, and the variant is 44,077 bases past it, where Ensembl
+places the whole transcript and has the variant downstream of it.
 
 ### Per term
 
@@ -366,29 +373,27 @@ On every transcript, for the pairs both answer: how often both state a term, wea
 | :------------------------------------ | ------: | -----------: | ------------: |
 | `splice_acceptor_variant`             |     107 |            0 |             0 |
 | `splice_donor_variant`                |     197 |            0 |            24 |
-| `stop_gained`                         |  30,957 |        4,095 |             6 |
-| `frameshift_variant`                  |  72,443 |            0 |            35 |
-| `stop_lost`                           |     567 |           15 |             0 |
-| `start_lost`                          |     857 |            0 |             2 |
-| `inframe_insertion`                   |   1,903 |          147 |            44 |
-| `inframe_deletion`                    |   4,531 |            0 |            14 |
-| `missense_variant`                    | 565,475 |            0 |             0 |
-| `protein_altering_variant`            |     285 |           66 |           147 |
+| `stop_gained`                         |  30,945 |        4,094 |             6 |
+| `frameshift_variant`                  |  72,366 |            0 |             0 |
+| `stop_lost`                           |     544 |            0 |             0 |
+| `start_lost`                          |     789 |            0 |             0 |
+| `inframe_insertion`                   |   1,899 |          147 |            16 |
+| `inframe_deletion`                    |   4,529 |            0 |             0 |
+| `missense_variant`                    | 564,771 |            0 |             0 |
+| `protein_altering_variant`            |     284 |           66 |           147 |
 | `splice_donor_5th_base_variant`       |      38 |            0 |            24 |
-| `splice_region_variant`               |  29,166 |          429 |            13 |
+| `splice_region_variant`               |  29,151 |          429 |             8 |
 | `splice_donor_region_variant`         |     291 |            3 |             0 |
 | `splice_polypyrimidine_tract_variant` |     859 |            0 |             0 |
-| `start_retained_variant`              |       0 |            0 |             3 |
-| `stop_retained_variant`               |     103 |            0 |             0 |
-| `synonymous_variant`                  | 247,856 |            0 |             0 |
-| `coding_sequence_variant`             |       0 |            0 |            28 |
-| `5_prime_UTR_variant`                 |  18,668 |            2 |             0 |
-| `3_prime_UTR_variant`                 |   6,837 |           28 |             0 |
-| `non_coding_transcript_exon_variant`  |  60,460 |            0 |             0 |
+| `stop_retained_variant`               |      95 |            0 |             0 |
+| `synonymous_variant`                  | 247,572 |            0 |             0 |
+| `5_prime_UTR_variant`                 |  18,618 |            0 |             0 |
+| `3_prime_UTR_variant`                 |   6,706 |            0 |             0 |
+| `non_coding_transcript_exon_variant`  |  60,180 |            0 |             0 |
 | `intron_variant`                      |  92,057 |            0 |            21 |
 | `non_coding_transcript_variant`       |  14,665 |            0 |             0 |
 | `upstream_gene_variant`               |  48,434 |            0 |             0 |
 | `downstream_gene_variant`             |  85,417 |            0 |             0 |
 
-Where the most severe term differs, it is Ensembl's `frameshift_variant` against weaver's `stop_gained` in 4,095 of
-4,363 pairs, and its `protein_altering_variant` against weaver's `inframe_insertion` in 147.
+Where the most severe term differs, it is Ensembl's `frameshift_variant` against weaver's `stop_gained` in 4,094 of
+4,299 pairs, and its `protein_altering_variant` against weaver's `inframe_insertion` in 147.
