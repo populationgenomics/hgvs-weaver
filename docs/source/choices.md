@@ -5607,21 +5607,29 @@ is held to the same line: a deletion length or range past what an index can hold
 past the end of its sequence, and a VRS coordinate no g. position can number (an end at interbase 0, one past
 `g.2147483647`) are each a `ValidationError`.
 
-**Example:**
+A number that parses can still leave the range once it is added to the start of the CDS or to the end of an exon. Such a
+position is past the end of any sequence and is a `ValidationError`: the sum is checked, so no index that wrapped round
+is read in its place. The most negative offset is past the end of its intron, as every offset that large is
+([An intronic offset counts from an exon border](#an-intronic-offset-counts-from-an-exon-border)).
 
-| Input                                         |     | Output       | Note                                  |
-| :-------------------------------------------- | :-: | :----------- | :------------------------------------ |
-| `NM_W.1:c.99999999999A>G`                     | `→` | `ParseError` | a position is held in 32 bits, signed |
-| `NM_W.1:c.10_12CAG[99999999999]`              | `→` | `ParseError` |                                       |
-| `NC_W.1:g.10_11insN[99999999999999999999999]` | `→` | `ParseError` |                                       |
-| `NP_W.1:p.Arg97ProfsTer4294967296`            | `→` | `ParseError` | a stop distance is held in 32 bits    |
-| `NP_W.1:p.(Gln18)5[(6_7)]`                    | `→` | `ParseError` | was read as `p.(Gln18)[(5_6)]`        |
+**Example** (`NM_P.1` has its CDS from its fourth base, and a first intron of ten bases before `c.8`):
+
+| Input                                         |     | Output            | Note                                  |
+| :-------------------------------------------- | :-: | :---------------- | :------------------------------------ |
+| `NM_W.1:c.99999999999A>G`                     | `→` | `ParseError`      | a position is held in 32 bits, signed |
+| `NM_W.1:c.10_12CAG[99999999999]`              | `→` | `ParseError`      |                                       |
+| `NC_W.1:g.10_11insN[99999999999999999999999]` | `→` | `ParseError`      |                                       |
+| `NP_W.1:p.Arg97ProfsTer4294967296`            | `→` | `ParseError`      | a stop distance is held in 32 bits    |
+| `NP_W.1:p.(Gln18)5[(6_7)]`                    | `→` | `ParseError`      | was read as `p.(Gln18)[(5_6)]`        |
+| `c_to_g   NM_P.1:c.2147483647del`             | `→` | `ValidationError` | the transcript index 2147483649       |
+| `c_to_g   NM_P.1:c.*3+2147483647del`          | `→` | `ValidationError` | past a genomic position of 32 bits    |
+| `validate` `NM_P.1:c.8-2147483648del`         | `→` | `false`           | past its intron                       |
 
 - **Spec (silent):** HGVS sets no bound on a number.
 - *Not checked:* biocommons, VariantValidator and ClinVar.
 
 <details>
-<summary><strong>Tests asserting this choice (27)</strong></summary>
+<summary><strong>Tests asserting this choice (35)</strong></summary>
 
 `src/parser.rs::tests::a_genomic_position_past_i32`, `::a_residue_number_past_i32`, `::a_transcript_position_past_i32`,
 `::an_intronic_offset_past_i32`, `::a_repeat_count_past_i32`, `::a_repeat_range_end_past_i32`,
@@ -5633,7 +5641,15 @@ past the end of its sequence, and a VRS coordinate no g. position can number (an
 `::a_vrs_deletion_ending_at_interbase_zero_is_refused`,
 `::a_vrs_deletion_whose_end_range_starts_at_interbase_zero_is_refused`, `::a_copy_number_at_the_last_u32`,
 `::a_copy_number_past_i32`, `::a_copy_number_past_u32`, `::a_deletion_range_from_the_last_index`,
-`::a_length_expression_at_the_last_index`, `::a_copy_number_at_the_last_g_position_keeps_it`.
+`::a_length_expression_at_the_last_index`, `::a_copy_number_at_the_last_g_position_keeps_it`;
+`position_past_any_sequence_test::c_to_g_refuses_a_coding_position_whose_index_is_past_any_sequence`,
+`::c_to_g_refuses_a_position_after_the_stop_whose_index_is_past_any_sequence`,
+`::c_to_g_refuses_an_offset_downstream_of_the_last_base_past_any_sequence`,
+`::c_to_g_refuses_an_offset_upstream_of_the_first_base_past_any_sequence_on_the_minus_strand`,
+`::c_to_g_refuses_the_most_negative_offset_as_past_the_end_of_its_intron`,
+`::validate_answers_false_for_the_most_negative_offset`,
+`::g_to_n_refuses_a_genomic_index_further_from_every_exon_than_an_offset_counts`,
+`::n_to_c_refuses_a_transcript_index_before_any_position_the_cds_numbers`.
 
 </details>
 
