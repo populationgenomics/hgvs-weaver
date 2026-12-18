@@ -1171,6 +1171,12 @@ pub(crate) fn no_coding_description(transcript_ac: &str, n_function: &str) -> Hg
 /// where one is given, once the provider classifies neither as a protein,
 /// each read as its `ReadAs` says: every `c.`, `n.` and `r.` operation, and
 /// every projection from `g.`, reads its transcript through here.
+///
+/// # Errors
+///
+/// [`HgvsError::DataProviderError`] for a model the provider places on
+/// another genome than the `reference_ac` it was asked for: its positions
+/// are that genome's, and are not written on `reference_ac`.
 pub(crate) fn transcript_model(
     refs: &ReferenceStore<'_>,
     ac: (&str, ReadAs<'_>),
@@ -1180,8 +1186,18 @@ pub(crate) fn transcript_model(
     if let Some((reference_ac, read_as)) = reference_ac {
         check_reference_kind(refs, reference_ac, read_as)?;
     }
-    refs.provider()
-        .get_transcript(ac.0, reference_ac.map(|(r, _)| r))
+    let model = refs
+        .provider()
+        .get_transcript(ac.0, reference_ac.map(|(r, _)| r))?;
+    if let (Some((asked, _)), Some(placement)) = (reference_ac, &model.placement) {
+        if placement.reference_accession != asked {
+            return Err(HgvsError::DataProviderError(format!(
+                "{}: asked for its placement on {asked}, the provider gave its placement on {}",
+                ac.0, placement.reference_accession
+            )));
+        }
+    }
+    Ok(model)
 }
 
 /// The 0-based half-open residue range a p. description names on `reference`,

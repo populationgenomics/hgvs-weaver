@@ -269,6 +269,7 @@ Variation Representation Specification 2.0.1.
 | [A number too large to hold is refused when parsed](#a-number-too-large-to-hold-is-refused-when-parsed)                                                                                 |                                     –                                      |          –           |                 –                  |          –          |
 | [A range past the end of a sequence returns the bases that exist](#a-range-past-the-end-of-a-sequence-returns-the-bases-that-exist)                                                     |                                     –                                      |          –           |                 –                  |          –          |
 | [Interval methods are half-open and 0-based](#interval-methods-are-half-open-and-0-based)                                                                                               |                       🟢 agrees; silent on intervals                       |          –           |                 –                  |          –          |
+| [A placement is on the genome that was asked for](#a-placement-is-on-the-genome-that-was-asked-for)                                                                                     |                                     –                                      |          –           |                 –                  |          –          |
 | [A transcript model that contradicts itself is refused](#a-transcript-model-that-contradicts-itself-is-refused)                                                                         |                                     –                                      |          –           |                 –                  |          –          |
 | [A mapper keeps its cache](#a-mapper-keeps-its-cache)                                                                                                                                   |                                     –                                      |          –           |                 –                  |          –          |
 | [Refget is its own seam](#refget-is-its-own-seam)                                                                                                                                       |                       🟢 agrees; silent on the seam                        |          –           |                 –                  |          –          |
@@ -5761,6 +5762,54 @@ ______________________________________________________________________
 `transcript_coordinates_round_trip` and `intron_offsets_agree_from_either_exon` (properties);
 `transcript_coordinates_test::spdi_interval_honours_cds_end_anchor`, `::spdi_interval_honours_non_zero_cds_start`,
 `::spdi_interval_on_minus_strand`.
+
+</details>
+
+______________________________________________________________________
+
+### A placement is on the genome that was asked for
+
+> **A projection between a transcript and a genome goes through the transcript's placement on that genome: the one a
+> `g.` description is written on, or the one the caller names. `get_transcript`, asked for the placement on a genome,
+> returns it or raises. A model placed on another sequence is a `DataProviderError` from `g_to_c`, `g_to_n`, `c_to_g`,
+> `n_to_g` and `r_to_g`, for one description and for a cis allele.**
+
+An assembly can hold the bases of one gene on more than one sequence: a chromosome, an alternate locus, an unlocalised
+or unplaced scaffold. A provider that answered with the chromosome's placement whichever sequence it was asked for had a
+description on the scaffold counted along the chromosome's exons. A written base usually caught it as a
+`ReferenceMismatchError`. A deletion writes none, and a base can be the same by chance, and then a description of
+another place came back without an error. weaver does not relate two placements of one transcript
+([`PRODUCT.md`](../PRODUCT.md)), so the only answer on a sequence with no placement is that there is none.
+
+The error is the one a provider raises itself when it holds no placement on the genome named, as `weaver.refseq` and
+hgvs-weaver-data do, so a caller sees one class whichever side noticed. The two accessions are compared as written. A
+record placed on no genome is still returned unplaced, and is refused as that
+([A record with no genome placement is one stretch](#a-record-with-no-genome-placement-is-one-stretch)).
+
+**Example** (`NM_X.1` is placed on `NC_X.1` alone; `NT_X.1` is a scaffold with the same bases; the provider answers with
+the one placement it holds):
+
+| Input                                   |     | Output              | Note                 |
+| :-------------------------------------- | :-: | :------------------ | :------------------- |
+| `g_to_c   NC_X.1:g.31del` onto `NM_X.1` | `→` | `NM_X.1:c.8del`     |                      |
+| `g_to_c   NT_X.1:g.31del` onto `NM_X.1` | `→` | `DataProviderError` | not `NM_X.1:c.8del`  |
+| `c_to_g   NM_X.1:c.8del` onto `NC_X.1`  | `→` | `NC_X.1:g.31del`    |                      |
+| `c_to_g   NM_X.1:c.8del` onto `NT_X.1`  | `→` | `DataProviderError` | not `NT_X.1:g.31del` |
+
+- **Spec (silent):** none; weaver's own interface.
+
+<details>
+<summary><strong>Tests asserting this choice (9)</strong></summary>
+
+`placement_on_named_genome_test::g_to_c_projects_a_description_on_the_genome_the_transcript_is_placed_on`,
+`::g_to_c_refuses_a_description_on_a_scaffold_the_transcript_is_not_placed_on`,
+`::g_to_n_refuses_a_description_on_a_scaffold_the_transcript_is_not_placed_on`,
+`::g_to_c_refuses_a_cis_allele_on_a_scaffold_the_transcript_is_not_placed_on`,
+`::c_to_g_refuses_a_named_genome_the_transcript_is_not_placed_on`,
+`::n_to_g_refuses_a_named_genome_the_transcript_is_not_placed_on`,
+`::r_to_g_refuses_a_named_genome_the_transcript_is_not_placed_on`,
+`::c_to_g_projects_onto_the_named_genome_the_transcript_is_placed_on`;
+`tests/test_typed_errors.py::test_a_placement_on_another_genome_than_the_one_named_is_a_data_provider_error`.
 
 </details>
 

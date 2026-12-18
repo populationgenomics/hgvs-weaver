@@ -402,9 +402,12 @@ pub(crate) fn malformed(ac: &str, why: impl std::fmt::Display) -> HgvsError {
 /// Interface for retrieving transcript and sequence data.
 pub trait DataProvider {
     /// The model of `transcript_ac`, placed on `reference_ac` where one is
-    /// given. A record placed on no genome is returned unplaced whatever
-    /// `reference_ac` is, so the caller is told the placement is missing
-    /// ([`HgvsError::Unplaced`]) rather than that the lookup failed.
+    /// given, and a [`HgvsError::DataProviderError`] where the transcript has
+    /// no placement there: a model placed on another genome is refused with
+    /// that error by the operation that asked. A record placed on no genome
+    /// is returned unplaced whatever `reference_ac` is, so the caller is told
+    /// the placement is missing ([`HgvsError::Unplaced`]) rather than that
+    /// the lookup failed.
     fn get_transcript(
         &self,
         transcript_ac: &str,

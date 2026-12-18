@@ -108,6 +108,19 @@ def test_an_exon_alignment_that_is_no_cigar_string_is_a_cigar_error() -> None:
         mapper.c_to_g(weaver.parse("NM_T.1:c.6G>A"))
 
 
+class ScaffoldProvider(Provider):
+    """NT_T.1, a scaffold with NC_T.1's bases, on which NM_T.1 has no placement; the provider answers with NC_T.1's."""
+
+    def get_seq(self, ac: str, start: int, end: int | None, _kind: str) -> str:
+        return super().get_seq("NC_T.1" if ac == "NT_T.1" else ac, start, end, _kind)
+
+
+def test_a_placement_on_another_genome_than_the_one_named_is_a_data_provider_error() -> None:
+    mapper = weaver.VariantMapper(ScaffoldProvider())
+    with pytest.raises(weaver.DataProviderError, match=r"on NT_T\.1, the provider gave its placement on NC_T\.1"):
+        mapper.c_to_g(weaver.parse("NM_T.1:c.6G>A"), "NT_T.1")
+
+
 def test_a_projection_of_an_unplaced_record_carries_its_accession(mapper: weaver.VariantMapper) -> None:
     with pytest.raises(weaver.UnsupportedOperationError) as raised:
         mapper.c_to_g(weaver.parse("NM_U.1:c.4A>G"))

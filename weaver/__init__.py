@@ -204,7 +204,9 @@ class DataProvider(Protocol):
     def get_transcript(self, transcript_ac: str, reference_ac: str | None) -> TranscriptData:
         """Retrieve transcript model for the given accession.
 
-        If reference_ac is provided, returns the placement on that genome.
+        If reference_ac is provided, returns the placement on that genome, and raises
+        DataProviderError where the transcript has none there: weaver refuses a placement
+        on another genome with that error, since its positions are not reference_ac's.
         A record placed on no genome is returned unplaced whatever reference_ac is, so
         weaver can say the placement is missing rather than report the lookup failing.
         """
