@@ -20,5 +20,6 @@ weaver documentation
    readme
    glossary
    choices
+   consequence_terms
    equivalence_logic
    api

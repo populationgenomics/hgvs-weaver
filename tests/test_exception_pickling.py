@@ -33,6 +33,10 @@ WITH_ATTRIBUTES: dict[str, tuple[tuple[object, ...], set[str]]] = {
         ("m", "NP_W.1:p.Arg2K", [("K", 13, 14)], [("Arg", 9, 12)]),
         {"description", "one_letter", "three_letter"},
     ),
+    "NoConsequenceTermsError": (
+        ("m", "NM_X.1:c.4_4+1insA", weaver.ConsequenceRefusal.AcrossExonBorder),
+        {"description", "refusal"},
+    ),
     "NotAnExonBorderError": (("m", "NM_X.1", "c.4+1"), {"accession", "position"}),
     "OffsetPastIntronError": (("m", "NM_X.1", "c.5+6", 5), {"accession", "position", "intron_length"}),
     "PositionOutsideSequenceError": (("m", "NM_X.1"), {"accession"}),

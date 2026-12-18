@@ -10,6 +10,7 @@
 
 use std::fmt;
 
+use crate::consequence::Refusal;
 use crate::coords::SequenceVariant;
 use crate::data::IdentifierType;
 
@@ -178,6 +179,13 @@ pub enum HgvsError {
         description: String,
         readings: Vec<SequenceVariant>,
     },
+    /// A change on a transcript whose consequence terms are not stated:
+    /// `refusal` is why, for the change written `description`. No term is
+    /// given in their place.
+    NoConsequenceTerms {
+        description: String,
+        refusal: Refusal,
+    },
 }
 
 impl fmt::Display for HgvsError {
@@ -311,6 +319,10 @@ impl fmt::Display for HgvsError {
                 }
                 Ok(())
             }
+            HgvsError::NoConsequenceTerms {
+                description,
+                refusal,
+            } => write!(f, "No consequence terms: {description} {refusal}"),
         }
     }
 }

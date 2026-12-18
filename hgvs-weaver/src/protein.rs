@@ -317,13 +317,54 @@ impl Reading {
     }
 
     /// The protein is the same: nothing differs, or the difference lies past the stop.
-    fn unchanged(&self) -> bool {
+    pub(crate) fn unchanged(&self) -> bool {
         self.ref_aa == self.alt_aa || self.first_changed > self.stop
     }
 
     /// The reference has a stop, and the edit does not keep it.
-    fn loses_stop(&self) -> bool {
+    pub(crate) fn loses_stop(&self) -> bool {
         self.stop < self.ref_aa.len() && self.original_stop.is_none()
+    }
+
+    /// Whether the change ends the protein before the reference's stop with a
+    /// stop of its own making: one read before the stop it keeps, or, where
+    /// it keeps none, the first changed residue or a stop
+    /// [made by the edit](Self::stop_made_by_edit). A stop a new frame reads
+    /// further on in the reference's bases is not one.
+    pub(crate) fn makes_stop(&self) -> bool {
+        let i = self.first_changed;
+        if self.unchanged() || i >= self.stop {
+            return false;
+        }
+        match self.original_stop {
+            Some(kept) => {
+                let end = kept.min(self.alt_aa.len());
+                self.alt_aa[i.min(end)..end].contains(&'*')
+            }
+            None => self.alt_aa.get(i) == Some(&'*') || self.stop_made_by_edit(i).is_some(),
+        }
+    }
+
+    /// How many of the reference's bases differ, and how many bases stand in
+    /// their place, once the bases the two sequences share at either end are
+    /// taken off: `(0, n)` for an insertion however it is spelled, `(n, 0)`
+    /// for a deletion.
+    pub(crate) fn bases_changed(&self) -> (usize, usize) {
+        (
+            self.changed_ref_end - self.changed_start,
+            self.changed_end - self.changed_start,
+        )
+    }
+
+    /// Whether the reference reads through a stop codon other than `TGA`
+    /// before its stop. The edited sequence is read through a `TGA` the two
+    /// share and through no other stop codon, so a change on such a reference
+    /// is read as ending the protein there.
+    pub(crate) fn reads_through_another_stop(&self) -> bool {
+        (0..self.stop.min(self.ref_aa.len())).any(|j| {
+            self.ref_aa[j] == 'U'
+                && !self.change.coding[3 * j..3 * j + 3].eq_ignore_ascii_case("TGA")
+        })
     }
 
     /// Where the alternate protein ends: its first stop.

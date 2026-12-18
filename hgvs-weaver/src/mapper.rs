@@ -154,7 +154,7 @@ pub(crate) fn genome_may_count_more(
                 am.transcript.ac
             ))
         })?;
-    if exon.cigar.contains(['I', 'D', 'N', 'S']) {
+    if exon.aligned_with_a_gap() {
         return Ok(true);
     }
     let exon_end = exon.transcript_end.0 as usize;
@@ -3679,7 +3679,7 @@ impl<'a> VariantMapper<'a> {
 
     /// [`check_transcript_stated`](Self::check_transcript_stated) with the
     /// transcript's mapper in hand.
-    fn check_transcript_stated_on<V: TranscriptVariant>(
+    pub(crate) fn check_transcript_stated_on<V: TranscriptVariant>(
         &self,
         v: &V,
         am: &TranscriptMapper,

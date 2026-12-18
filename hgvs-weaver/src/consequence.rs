@@ -1,0 +1,1229 @@
+//! The consequence terms of a change on a transcript: what it does to the
+//! transcript and its protein, in the Sequence Ontology terms Ensembl's
+//! Variant Effect Predictor reports, most severe first.
+//!
+//! The terms are read from the change, not from its spelling: the bases that
+//! differ between the reference and the edited sequence, once the bases a
+//! delins writes back are taken off, at every position where the change could
+//! equally be written. Where it lies, in an exon, an intron or a UTR, beside
+//! an exon border or beyond the transcript, follows from those positions.
+//! What it does to the protein is read from the codons of the edited
+//! transcript, as its protein consequence is. A change these do not settle is
+//! refused with a [`Refusal`]; no term stands in for one that is not known.
+
+use std::collections::BTreeSet;
+use std::fmt;
+
+use crate::coords::SequenceVariant;
+use crate::data::{CdsStart, IdentifierType, Strand};
+use crate::edits::{NaEdit, ResolvedEdit};
+use crate::error::HgvsError;
+use crate::mapper::{has_intronic_offset, ReadAs};
+use crate::protein::{CodingChange, Reading};
+use crate::reference::Reference;
+use crate::structs::{
+    BaseOffsetInterval, BaseOffsetPosition, GenomicPos, TranscriptPos, TranscriptVariant, Variant,
+};
+use crate::transcript_mapper::TranscriptMapper;
+use crate::VariantMapper;
+
+/// How far from a transcript a change is still upstream or downstream of it.
+const FLANK: i64 = 5000;
+
+/// A Sequence Ontology term for what a change does to a transcript, spelled
+/// as Ensembl spells it. The order is Ensembl's order of severity, most
+/// severe first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum ConsequenceTerm {
+    SpliceAcceptorVariant,
+    SpliceDonorVariant,
+    StopGained,
+    FrameshiftVariant,
+    StopLost,
+    StartLost,
+    InframeInsertion,
+    InframeDeletion,
+    MissenseVariant,
+    ProteinAlteringVariant,
+    SpliceDonor5thBaseVariant,
+    SpliceRegionVariant,
+    SpliceDonorRegionVariant,
+    SplicePolypyrimidineTractVariant,
+    StopRetainedVariant,
+    SynonymousVariant,
+    FivePrimeUtrVariant,
+    ThreePrimeUtrVariant,
+    NonCodingTranscriptExonVariant,
+    IntronVariant,
+    NonCodingTranscriptVariant,
+    UpstreamGeneVariant,
+    DownstreamGeneVariant,
+}
+
+impl ConsequenceTerm {
+    /// The term as the Sequence Ontology names it: `missense_variant`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ConsequenceTerm::SpliceAcceptorVariant => "splice_acceptor_variant",
+            ConsequenceTerm::SpliceDonorVariant => "splice_donor_variant",
+            ConsequenceTerm::StopGained => "stop_gained",
+            ConsequenceTerm::FrameshiftVariant => "frameshift_variant",
+            ConsequenceTerm::StopLost => "stop_lost",
+            ConsequenceTerm::StartLost => "start_lost",
+            ConsequenceTerm::InframeInsertion => "inframe_insertion",
+            ConsequenceTerm::InframeDeletion => "inframe_deletion",
+            ConsequenceTerm::MissenseVariant => "missense_variant",
+            ConsequenceTerm::ProteinAlteringVariant => "protein_altering_variant",
+            ConsequenceTerm::SpliceDonor5thBaseVariant => "splice_donor_5th_base_variant",
+            ConsequenceTerm::SpliceRegionVariant => "splice_region_variant",
+            ConsequenceTerm::SpliceDonorRegionVariant => "splice_donor_region_variant",
+            ConsequenceTerm::SplicePolypyrimidineTractVariant => {
+                "splice_polypyrimidine_tract_variant"
+            }
+            ConsequenceTerm::StopRetainedVariant => "stop_retained_variant",
+            ConsequenceTerm::SynonymousVariant => "synonymous_variant",
+            ConsequenceTerm::FivePrimeUtrVariant => "5_prime_UTR_variant",
+            ConsequenceTerm::ThreePrimeUtrVariant => "3_prime_UTR_variant",
+            ConsequenceTerm::NonCodingTranscriptExonVariant => "non_coding_transcript_exon_variant",
+            ConsequenceTerm::IntronVariant => "intron_variant",
+            ConsequenceTerm::NonCodingTranscriptVariant => "non_coding_transcript_variant",
+            ConsequenceTerm::UpstreamGeneVariant => "upstream_gene_variant",
+            ConsequenceTerm::DownstreamGeneVariant => "downstream_gene_variant",
+        }
+    }
+}
+
+impl fmt::Display for ConsequenceTerm {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// The longest intron Ensembl does not read as one: it takes an intron of
+/// thirteen bases or fewer for an artefact of the placement.
+const SHORT_INTRON: i64 = 13;
+
+/// The names a store gives the human mitochondrial genome, without a
+/// version: the chromosome's, and its RefSeq records, the revised Cambridge
+/// sequence of GRCh38 and GRCh37 and the sequence hg19 carries. The
+/// transcript model does not state a genetic code, so the name is all that
+/// tells such a transcript apart.
+const MITOCHONDRIAL_GENOMES: [&str; 6] = ["MT", "chrM", "chrMT", "M", "NC_012920", "NC_001807"];
+
+/// The most bases a change is shifted through, or copied, to find where it
+/// could equally be written.
+const MAX_SHIFT: usize = 100_000;
+
+/// Declares [`Refusal`] and [`Refusal::ALL`] from one list, so that the list
+/// of every refusal cannot lack one.
+macro_rules! refusals {
+    ($($(#[$doc:meta])* $name:ident,)+) => {
+        /// Why [`VariantMapper::consequence_terms`] states no terms for a change.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        #[non_exhaustive]
+        pub enum Refusal {
+            $($(#[$doc])* $name,)+
+        }
+
+        impl Refusal {
+            /// Every refusal.
+            pub const ALL: &'static [Refusal] = &[$(Refusal::$name),+];
+        }
+    };
+}
+
+refusals! {
+    /// The change covers bases on both sides of an exon border, or can be
+    /// written on either side of one, or is an insertion at one, or removes
+    /// every base of an exon: what the transcript becomes depends on how it
+    /// is then spliced. The transcript's first and last bases are borders
+    /// too.
+    AcrossExonBorder,
+    /// The change is in an intron of thirteen bases or fewer, or in the three
+    /// exon bases beside one: Ensembl does not read such an intron as one, so
+    /// its terms there have no agreed meaning.
+    ShortIntron,
+    /// The change lies in a repeat inside an intron or a flank, and the
+    /// positions at which it could equally be written do not have the same
+    /// terms.
+    PositionsDiffer,
+    /// The change adds or removes bases and touches the first codon, or can
+    /// be written so that it touches or abuts it; or it writes more than one
+    /// base as another, one of them in the first codon; or it alters bases on
+    /// both sides of the coding sequence's first base. Where translation
+    /// then starts is not predicted.
+    AcrossStartCodon,
+    /// The change adds or removes bases and touches the stop codon, or can
+    /// be written so that it touches or abuts it, or it lies in the coding
+    /// sequence and leaves every residue before the stop as it was; or it
+    /// writes more than one base as another, one of them in the stop codon.
+    AcrossStopCodon,
+    /// The change lies in an exon whose alignment to the genome has a gap,
+    /// or is an insertion or deletion in an intron that reaches such an
+    /// exon's border: the exon holds bases that only one of the transcript
+    /// record and the genome has, so a base of it is not at one distance from
+    /// the exon's borders on both, and the base at the border, which would
+    /// say whether the change can be written into the exon, is not read.
+    AlignmentGap,
+    /// The reference protein reads through a stop codon that is not a
+    /// selenocysteine `TGA`, and the protein reading does not read the edited
+    /// sequence through it.
+    ReadThroughStop,
+    /// The transcript's coding sequence is open at an end, so the record
+    /// does not carry its start codon or its stop codon, or it is numbered
+    /// from a codon at which translation does not start. Every change on
+    /// such a transcript is refused.
+    OpenCds,
+    /// The last codon the transcript model declares for the coding sequence
+    /// is not a stop codon. Every change on such a transcript is refused.
+    NoStopCodon,
+    /// The transcript is placed on a sequence named as the human
+    /// mitochondrial genome is, whose genetic code the protein reading does
+    /// not use.
+    MitochondrialTranscript,
+    /// The change lies more than 5,000 bases from the transcript.
+    BeyondFlank,
+    /// The description is a cis allele; its members are read one at a time.
+    CisAllele,
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Refusal::AcrossExonBorder => {
+                "lies across an exon border, can be written on either side of one, or removes a \
+                 whole exon, where its consequence depends on how the transcript is then spliced"
+            }
+            Refusal::ShortIntron => {
+                "lies in or beside an intron of thirteen bases or fewer, which Ensembl does not \
+                 read as an intron"
+            }
+            Refusal::PositionsDiffer => {
+                "lies in a repeat, and the positions at which it could equally be written do not \
+                 have the same terms"
+            }
+            Refusal::AcrossStartCodon => {
+                "adds or removes bases at the start codon, writes more than one base as \
+                 another there, or changes the coding sequence together with the bases before \
+                 it, where its protein consequence is not predicted"
+            }
+            Refusal::AcrossStopCodon => {
+                "adds or removes bases at the stop codon or without changing a residue before \
+                 it, or writes more than one base as another at the stop codon"
+            }
+            Refusal::AlignmentGap => {
+                "lies in an exon whose alignment to the genome has a gap, or reaches the border \
+                 of one from an intron"
+            }
+            Refusal::ReadThroughStop => {
+                "is on a coding sequence that reads through a stop codon other than a \
+                 selenocysteine TGA, where its protein consequence is not predicted"
+            }
+            Refusal::OpenCds => {
+                "is on a transcript whose coding sequence is open at an end, or does not start \
+                 at a start codon"
+            }
+            Refusal::NoStopCodon => {
+                "is on a transcript whose coding sequence is not declared to end at a stop codon"
+            }
+            Refusal::MitochondrialTranscript => {
+                "is on a transcript of the mitochondrial genome, whose genetic code its protein \
+                 consequence is not read by"
+            }
+            Refusal::BeyondFlank => "lies more than 5,000 bases from the transcript",
+            Refusal::CisAllele => "is a cis allele, whose members are read one at a time",
+        })
+    }
+}
+
+/// What a change covers on a line of numbered bases: a run of them, first and
+/// last, or the junction an insertion goes into, after the base named.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Extent {
+    Bases(i64, i64),
+    Junction(i64),
+}
+
+impl Extent {
+    /// Whether the change lies in the window `first..=last`: a run when it
+    /// covers one of the window's bases, a junction when both bases beside it
+    /// are the window's.
+    fn within(self, first: i64, last: i64) -> bool {
+        match self {
+            Extent::Bases(lo, hi) => lo <= last && hi >= first,
+            Extent::Junction(after) => after >= first && after < last,
+        }
+    }
+
+    /// As [`within`](Self::within), with a junction counted when either base
+    /// beside it is the window's.
+    fn touches(self, first: i64, last: i64) -> bool {
+        match self {
+            Extent::Bases(..) => self.within(first, last),
+            Extent::Junction(after) => after + 1 >= first && after <= last,
+        }
+    }
+
+    /// Whether the change touches the window `first..=last` or abuts it: a
+    /// run with a base in the window or beside it, a junction with a base of
+    /// the window on either side.
+    fn reaches(self, first: i64, last: i64) -> bool {
+        match self {
+            Extent::Bases(lo, hi) => lo <= last + 1 && hi >= first - 1,
+            Extent::Junction(_) => self.touches(first, last),
+        }
+    }
+
+    /// The bases of the run, or the two beside the junction.
+    fn ends(self) -> (i64, i64) {
+        match self {
+            Extent::Bases(lo, hi) => (lo, hi),
+            Extent::Junction(after) => (after, after + 1),
+        }
+    }
+}
+
+/// One exon of a placed transcript.
+struct Exon {
+    /// Its transcript indices, half-open.
+    indices: (i64, i64),
+    /// Its first and last base on the genome, counted along the transcript's
+    /// strand so that the count rises from 5' to 3'.
+    along: (i64, i64),
+    /// Whether its alignment holds a base only one sequence has.
+    gapped: bool,
+}
+
+impl Exon {
+    /// How far the exon's transcript indices lie from its bases along the
+    /// genome. Across a gap no one distance holds, and a change in such an
+    /// exon is refused.
+    fn offset(&self) -> Result<i64, Refusal> {
+        if self.gapped {
+            return Err(Refusal::AlignmentGap);
+        }
+        Ok(self.indices.0 - self.along.0)
+    }
+
+    /// The transcript index of the exon's base at `along`.
+    fn index(&self, along: i64) -> Result<i64, Refusal> {
+        Ok(along + self.offset()?)
+    }
+
+    /// Where the exon's transcript index `n` lies along the genome.
+    fn along(&self, n: i64) -> Result<i64, Refusal> {
+        Ok(n - self.offset()?)
+    }
+}
+
+/// Where a base lies: in an exon, or among the bases with so many exons
+/// before them, which are a flank when none or all are and an intron
+/// otherwise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Zone {
+    Exon(usize),
+    Between(usize),
+}
+
+/// The exons of a placed transcript, in transcript order.
+struct Layout {
+    exons: Vec<Exon>,
+    minus: bool,
+}
+
+impl Layout {
+    fn new(am: &TranscriptMapper) -> Result<Self, HgvsError> {
+        let minus = am.transcript.placed()?.strand == Strand::Minus;
+        let bounds = am.exon_bounds()?;
+        let mut first = 0usize;
+        let exons = am
+            .exons()?
+            .iter()
+            .map(|exon| {
+                let end = bounds.exon_end(first);
+                let (lo, hi) = (
+                    i64::from(exon.reference_start.0),
+                    i64::from(exon.reference_end.0),
+                );
+                let placed = Exon {
+                    indices: (first as i64, end as i64),
+                    along: if minus { (-hi, -lo) } else { (lo, hi) },
+                    gapped: exon.aligned_with_a_gap(),
+                };
+                first = end;
+                placed
+            })
+            .collect();
+        Ok(Layout { exons, minus })
+    }
+
+    /// A genome position counted along the transcript's strand.
+    fn along(&self, g: GenomicPos) -> i64 {
+        if self.minus {
+            -i64::from(g.0)
+        } else {
+            i64::from(g.0)
+        }
+    }
+
+    /// The exon holding the transcript index `n`.
+    fn exon_of(&self, n: i64) -> Option<usize> {
+        self.exons
+            .iter()
+            .position(|e| e.indices.0 <= n && n < e.indices.1)
+    }
+
+    fn zone_of(&self, along: i64) -> Zone {
+        match self
+            .exons
+            .iter()
+            .position(|e| e.along.0 <= along && along <= e.along.1)
+        {
+            Some(exon) => Zone::Exon(exon),
+            None => Zone::Between(self.exons.iter().take_while(|e| e.along.1 < along).count()),
+        }
+    }
+
+    /// The zone `extent` lies in; `None` when it lies across an exon border.
+    fn zone(&self, extent: Extent) -> Option<Zone> {
+        let (five_prime, three_prime) = extent.ends();
+        let zone = self.zone_of(five_prime);
+        (self.zone_of(three_prime) == zone).then_some(zone)
+    }
+
+    /// How many bases the intron before exon `exon` has.
+    fn intron_before(&self, exon: usize) -> i64 {
+        self.exons[exon].along.0 - self.exons[exon - 1].along.1 - 1
+    }
+}
+
+/// The transcript and the genome around it as one line of bases on the
+/// transcript's strand: the record's bases in an exon, the genome's outside.
+struct Line<'m, 's, 'a> {
+    am: &'m TranscriptMapper,
+    layout: &'m Layout,
+    record: &'m str,
+    /// The first and last transcript index of the coding sequence, where the
+    /// transcript has one.
+    cds: Option<(usize, usize)>,
+    genome: Reference<'s, 'a>,
+}
+
+impl Line<'_, '_, '_> {
+    /// The base at `along`, in upper case; `None` past an end of the genome.
+    fn base(&self, along: i64) -> Result<Option<u8>, Unstated> {
+        if let Zone::Exon(exon) = self.layout.zone_of(along) {
+            let n = self.layout.exons[exon].index(along)?;
+            return Ok(self
+                .record
+                .as_bytes()
+                .get(n as usize)
+                .map(u8::to_ascii_uppercase));
+        }
+        let g = if self.layout.minus { -along } else { along };
+        if g < 0 {
+            return Ok(None);
+        }
+        let Some(base) = self.genome.base(g as usize)? else {
+            return Ok(None);
+        };
+        Ok(Some(
+            if self.layout.minus {
+                crate::utils::complement_dna_char(base as char) as u8
+            } else {
+                base
+            }
+            .to_ascii_uppercase(),
+        ))
+    }
+
+    /// The base at `along`, which the line has to have.
+    fn held(&self, along: i64) -> Result<u8, Unstated> {
+        self.base(along)?.ok_or_else(|| {
+            HgvsError::ValidationError("the change runs past an end of the genome".into()).into()
+        })
+    }
+
+    /// Every position at which a deletion of `lo..=hi` could equally be
+    /// written, 5'-most first.
+    fn deletions(&self, lo: i64, hi: i64) -> Result<Vec<Extent>, Unstated> {
+        let (mut left, mut right) = (0, 0);
+        while self.base(lo - left - 1)?.is_some()
+            && self.base(lo - left - 1)? == self.base(hi - left)?
+        {
+            left += 1;
+            shift_within_bounds(left)?;
+        }
+        while self.base(hi + right + 1)?.is_some()
+            && self.base(hi + right + 1)? == self.base(lo + right)?
+        {
+            right += 1;
+            shift_within_bounds(right)?;
+        }
+        Ok((-left..=right)
+            .map(|shift| Extent::Bases(lo + shift, hi + shift))
+            .collect())
+    }
+
+    /// Every position at which an insertion of `bases` after `after` could
+    /// equally be written, 5'-most first.
+    fn insertions(&self, after: i64, bases: &[u8]) -> Result<Vec<Extent>, Unstated> {
+        let n = bases.len() as i64;
+        let cyclic = |i: i64| bases[i.rem_euclid(n) as usize];
+        let (mut left, mut right) = (0, 0);
+        while self.base(after - left)? == Some(cyclic(-left - 1)) {
+            left += 1;
+            shift_within_bounds(left)?;
+        }
+        while self.base(after + right + 1)? == Some(cyclic(right)) {
+            right += 1;
+            shift_within_bounds(right)?;
+        }
+        Ok((-left..=right)
+            .map(|shift| Extent::Junction(after + shift))
+            .collect())
+    }
+}
+
+fn shift_within_bounds(shift: i64) -> Result<(), HgvsError> {
+    if shift as usize > MAX_SHIFT {
+        return Err(HgvsError::UnsupportedOperation(format!(
+            "the change lies in a repeat of more than {MAX_SHIFT} bases, too long to find every \
+             position it could be written at"
+        )));
+    }
+    Ok(())
+}
+
+/// What a description does to the line of bases around its transcript.
+enum Change {
+    /// As many bases written as there were: each run of bases that differ,
+    /// and what is written from the first of them to the last.
+    Rewritten { runs: Vec<Extent>, written: Vec<u8> },
+    /// Bases replaced by another number of bases, with no base in common at
+    /// either end.
+    Replaced { run: Extent, added: Vec<u8> },
+    /// Bases removed, at each position the deletion could be written.
+    Removed(Vec<Extent>),
+    /// Bases added, at each position the insertion could be written; `added`
+    /// is the bases as the 3'-most position inserts them.
+    Added { at: Vec<Extent>, added: Vec<u8> },
+}
+
+impl Change {
+    /// The change that puts `added` in place of the `removed` bases from
+    /// `first` on, which have no base in common with it at either end;
+    /// `None` when it changes nothing.
+    fn of(
+        line: &Line,
+        first: i64,
+        removed: i64,
+        mut added: Vec<u8>,
+    ) -> Result<Option<Self>, Unstated> {
+        let last = first + removed - 1;
+        Ok(Some(if added.is_empty() {
+            if removed == 0 {
+                return Ok(None);
+            }
+            Change::Removed(line.deletions(first, last)?)
+        } else if removed == 0 {
+            let at = line.insertions(first - 1, &added)?;
+            // Each position further 3' inserts the bases turned by one.
+            let written_at = at.iter().position(|e| *e == Extent::Junction(first - 1));
+            let turns = at.len() - 1 - written_at.unwrap_or(0);
+            let n = added.len();
+            added.rotate_left(turns % n);
+            Change::Added { at, added }
+        } else if removed == added.len() as i64 {
+            let mut runs: Vec<Extent> = Vec::new();
+            for (at, is) in (first..).zip(&added) {
+                if line.held(at)? == *is {
+                    continue;
+                }
+                match runs.last_mut() {
+                    Some(Extent::Bases(_, last)) if *last + 1 == at => *last = at,
+                    _ => runs.push(Extent::Bases(at, at)),
+                }
+            }
+            Change::Rewritten {
+                runs,
+                written: added,
+            }
+        } else {
+            Change::Replaced {
+                run: Extent::Bases(first, last),
+                added,
+            }
+        }))
+    }
+
+    /// Every extent the change has: its runs, or each position it could be
+    /// written at.
+    fn extents(&self) -> &[Extent] {
+        match self {
+            Change::Rewritten { runs, .. } => runs,
+            Change::Replaced { run, .. } => std::slice::from_ref(run),
+            Change::Removed(at) | Change::Added { at, .. } => at,
+        }
+    }
+
+    /// Whether the change takes bases out, or puts another number in their
+    /// place.
+    fn removes(&self) -> bool {
+        matches!(self, Change::Replaced { .. } | Change::Removed(_))
+    }
+
+    /// Whether the change could be written at more than one position.
+    fn shifts(&self) -> bool {
+        matches!(self, Change::Removed(_) | Change::Added { .. })
+    }
+}
+
+/// What `edit` changes of the `length` bases it is written over, of which
+/// `base(i)` is the `i`-th: how many bases in the change starts, how many
+/// bases it removes, and the bases it adds, in upper case. The bases a delins
+/// or an inversion writes back, at its start and then at its end among those
+/// that remain, are no part of the change; a duplication adds its copy after
+/// the bases it copies.
+fn differing(
+    edit: &NaEdit,
+    length: usize,
+    base: impl Fn(usize) -> Result<u8, Unstated>,
+    described: &dyn Fn() -> String,
+) -> Result<(usize, usize, Vec<u8>), Unstated> {
+    let unread = |why: &str| {
+        Unstated::Error(HgvsError::UnsupportedOperation(format!(
+            "{} {why}, so it has no consequence terms",
+            described()
+        )))
+    };
+    let every_base = || {
+        if length > MAX_SHIFT {
+            return Err(unread(&format!(
+                "copies or turns more than {MAX_SHIFT} bases"
+            )));
+        }
+        (0..length).map(&base).collect::<Result<Vec<u8>, _>>()
+    };
+    let written = match edit {
+        NaEdit::Del { .. } => return Ok((0, length, Vec::new())),
+        NaEdit::Ins {
+            alt: Some(added), ..
+        } if length == 2 => return Ok((1, 0, added.to_ascii_uppercase().into_bytes())),
+        NaEdit::Ins { .. } => {
+            return Err(HgvsError::ValidationError(format!(
+                "{} inserts between two bases that are not neighbours",
+                described()
+            ))
+            .into())
+        }
+        NaEdit::Dup { .. } => return Ok((length, 0, every_base()?)),
+        NaEdit::Inv { .. } => every_base()?
+            .iter()
+            .rev()
+            .map(|base| crate::utils::complement_dna_char(*base as char) as u8)
+            .collect(),
+        NaEdit::RefAlt {
+            alt: Some(written), ..
+        } => written.to_ascii_uppercase().into_bytes(),
+        _ => return Err(unread("is not an edit of written bases")),
+    };
+    let most = length.min(written.len());
+    let mut prefix = 0;
+    while prefix < most && base(prefix)? == written[prefix] {
+        prefix += 1;
+    }
+    let mut suffix = 0;
+    while prefix + suffix < most
+        && base(length - 1 - suffix)? == written[written.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+    Ok((
+        prefix,
+        length - prefix - suffix,
+        written[prefix..written.len() - suffix].to_vec(),
+    ))
+}
+
+/// The terms for what a coding change does to the protein, from the core's
+/// reading of it. A change of as many bases as it replaces is one base in
+/// the start codon or the stop codon, or lies clear of both;
+/// `differs_in_stop_codon` says whether that base is the stop codon's. A
+/// change of the transcript's length lies clear of both codons, and is
+/// refused where it leaves every residue before the stop as it was.
+fn protein_terms(
+    reading: &Reading,
+    differs_in_stop_codon: bool,
+) -> Result<Vec<ConsequenceTerm>, Refusal> {
+    use ConsequenceTerm::*;
+    let (removed, added) = reading.bases_changed();
+    if removed == added {
+        return Ok(vec![if reading.changes_start() {
+            StartLost
+        } else if reading.unchanged() && differs_in_stop_codon {
+            StopRetainedVariant
+        } else if reading.unchanged() {
+            SynonymousVariant
+        } else if reading.makes_stop() {
+            StopGained
+        } else if reading.loses_stop() {
+            StopLost
+        } else {
+            MissenseVariant
+        }]);
+    }
+    if reading.unchanged() || !reading.changes_before_stop() {
+        return Err(Refusal::AcrossStopCodon);
+    }
+    let mut terms = vec![if !reading.in_frame() {
+        FrameshiftVariant
+    } else if removed == 0 {
+        InframeInsertion
+    } else if added == 0 {
+        InframeDeletion
+    } else {
+        ProteinAlteringVariant
+    }];
+    if reading.makes_stop() {
+        terms.push(StopGained);
+    }
+    Ok(terms)
+}
+
+/// The terms of a change whose `extents` lie inside the intron with first
+/// and last bases `first` and `last`, by Ensembl's windows: the two bases of
+/// each splice site, the fifth base, bases 3 to 6 and 3 to 8 after the donor,
+/// 3 to 8 and 3 to 17 before the acceptor. An insertion lies in a window when
+/// both bases beside it do, and in the polypyrimidine tract when either does;
+/// beside a splice site's two bases it is in the region next to them.
+fn intron_terms(extents: &[Extent], first: i64, last: i64) -> BTreeSet<ConsequenceTerm> {
+    use ConsequenceTerm::*;
+    let any = |holds: &dyn Fn(Extent) -> bool| extents.iter().any(|e| holds(*e));
+    let donor = any(&|e| e.within(first, first + 1));
+    let acceptor = any(&|e| e.within(last - 1, last));
+    let fifth = any(&|e| e.within(first + 4, first + 4));
+    let donor_region = !fifth && any(&|e| e.within(first + 2, first + 5));
+    let beside_a_site =
+        |e| matches!(e, Extent::Junction(after) if after == first + 1 || after == last - 2);
+    let region = !(donor || acceptor || fifth || donor_region)
+        && any(&|e| {
+            e.within(first + 2, first + 7) || e.within(last - 7, last - 2) || beside_a_site(e)
+        });
+    [
+        (donor, SpliceDonorVariant),
+        (acceptor, SpliceAcceptorVariant),
+        (fifth, SpliceDonor5thBaseVariant),
+        (donor_region, SpliceDonorRegionVariant),
+        (region, SpliceRegionVariant),
+        (
+            any(&|e| e.touches(last - 16, last - 2)),
+            SplicePolypyrimidineTractVariant,
+        ),
+        (
+            any(&|e| e.within(first + 2, last - 2) || beside_a_site(e)),
+            IntronVariant,
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(holds, term)| holds.then_some(term))
+    .collect()
+}
+
+/// The one answer every position of a change in a repeat has; a refusal
+/// where they do not agree.
+fn the_same_at_each<T: PartialEq>(
+    extents: &[Extent],
+    answer: impl Fn(Extent) -> T,
+) -> Result<T, Unstated> {
+    let mut answers = extents.iter().map(|e| answer(*e));
+    let first = answers
+        .next()
+        .ok_or_else(|| HgvsError::ValidationError("a change with no position".into()))?;
+    if answers.all(|other| other == first) {
+        Ok(first)
+    } else {
+        Err(Refusal::PositionsDiffer.into())
+    }
+}
+
+impl VariantMapper<'_> {
+    /// The consequence terms of a `c.` or `n.` description on its transcript,
+    /// most severe first by Ensembl's order: every term that holds, so a
+    /// change beside an exon border carries a splice term with its coding
+    /// term. Never empty.
+    ///
+    /// The terms are those of the change, whichever way it is spelled: of the
+    /// bases that differ, once the bases a delins writes back are taken off,
+    /// and, for an insertion or deletion in a repeat, of the 3'-most position
+    /// in its exon, or of every position alike in an intron. What it does to
+    /// the protein is read from the edited transcript's codons, as
+    /// [`c_to_p`](Self::c_to_p) reads it. One base written as another is
+    /// read so wherever it lies; any other change only clear of the start
+    /// codon and the stop codon, and it is refused at either.
+    ///
+    /// # Errors
+    ///
+    /// [`HgvsError::NoConsequenceTerms`], with its [`Refusal`], for a change
+    /// on a transcript whose terms are not stated.
+    /// [`HgvsError::UnsupportedOperation`] for a description that is not one
+    /// change of written bases at an exact position on a transcript: a `g.`,
+    /// `m.`, `r.` or `p.` description, an identity, an uncertain position,
+    /// bases known only by their count or written as `N`, a repeat, a copy
+    /// number, a conversion. [`HgvsError::Unplaced`] for a transcript placed
+    /// on no genome, whose exons are not known. What validation raises for a
+    /// position the transcript does not have or a written base the reference
+    /// does not hold, and a [`HgvsError::ValidationError`] for a transcript
+    /// model that declares one end of a coding sequence, or one that does not
+    /// lie in its record.
+    pub fn consequence_terms(
+        &self,
+        var: &SequenceVariant,
+    ) -> Result<Vec<ConsequenceTerm>, HgvsError> {
+        let terms = match var {
+            SequenceVariant::Coding(v) => self.terms_on_transcript(v, &|| var.to_string())?,
+            SequenceVariant::NonCoding(v) => self.terms_on_transcript(v, &|| var.to_string())?,
+            SequenceVariant::CisPhased(cis) if matches!(cis.coordinate_type(), "c" | "n") => {
+                return Err(HgvsError::NoConsequenceTerms {
+                    description: var.to_string(),
+                    refusal: Refusal::CisAllele,
+                })
+            }
+            _ => {
+                return Err(HgvsError::UnsupportedOperation(format!(
+                    "{var} is not a c. or n. description, and consequence terms are read on a \
+                     transcript"
+                )))
+            }
+        };
+        Ok(terms.into_iter().collect())
+    }
+
+    fn terms_on_transcript<V: TranscriptVariant>(
+        &self,
+        v: &V,
+        described: &dyn Fn() -> String,
+    ) -> Result<BTreeSet<ConsequenceTerm>, HgvsError> {
+        let unread = |why: &str| {
+            HgvsError::UnsupportedOperation(format!(
+                "{} {why}, so it has no consequence terms",
+                described()
+            ))
+        };
+        let edit = &v.posedit().edit;
+        let pos = match v.posedit().pos.as_ref() {
+            Some(pos) if pos.is_exact() => pos,
+            Some(_) => return Err(unread("has an uncertain position")),
+            None => return Err(unread("names no position")),
+        };
+        match edit {
+            _ if edit.is_identity() => return Err(unread("states its bases unchanged")),
+            NaEdit::RefAlt {
+                alt: Some(written), ..
+            }
+            | NaEdit::Ins {
+                alt: Some(written), ..
+            } if !written
+                .bytes()
+                .all(|base| b"ACGT".contains(&base.to_ascii_uppercase())) =>
+            {
+                return Err(unread("writes bases other than A, C, G and T"))
+            }
+            NaEdit::RefAlt { alt: Some(_), .. }
+            | NaEdit::Del { .. }
+            | NaEdit::Dup { .. }
+            | NaEdit::Inv { .. }
+            | NaEdit::Ins { alt: Some(_), .. } => {}
+            _ => {
+                return Err(unread(
+                    "is not a substitution, deletion, insertion, duplication, inversion or \
+                     delins of written bases",
+                ))
+            }
+        }
+        let am = TranscriptMapper::new(
+            self.transcript((v.ac(), ReadAs::Description(v.coordinate_type())), None)?,
+        )?;
+        let layout = Layout::new(&am)?;
+        let refuse = |refusal| HgvsError::NoConsequenceTerms {
+            description: described(),
+            refusal,
+        };
+        let genome = &am.transcript.placed()?.reference_accession;
+        if MITOCHONDRIAL_GENOMES.contains(&genome.split('.').next().unwrap_or(genome)) {
+            return Err(refuse(Refusal::MitochondrialTranscript));
+        }
+        let record = self
+            .refs
+            .reference(v.ac(), IdentifierType::TranscriptAccession)
+            .whole()?;
+        let index = |declared: Option<TranscriptPos>| declared.map(|at| usize::try_from(at.0));
+        let cds = match (
+            index(am.transcript.cds_start_index),
+            index(am.transcript.cds_end_index),
+        ) {
+            (None, None) => None,
+            (Some(Ok(start)), Some(Ok(end))) if start <= end && end < record.len() => {
+                Some((start, end))
+            }
+            _ => {
+                return Err(HgvsError::ValidationError(format!(
+                    "{}: its CDS, transcript indices {:?} to {:?}, does not lie in its record of \
+                     {} bases",
+                    am.transcript.ac,
+                    am.transcript.cds_start_index.map(|at| at.0),
+                    am.transcript.cds_end_index.map(|at| at.0),
+                    record.len()
+                )))
+            }
+        };
+        // The protein reading needs the whole coding sequence, from a start
+        // codon to a stop codon, and no position is numbered from a codon
+        // the record lacks.
+        if let Some((start, end)) = cds {
+            if am.transcript.cds_start != CdsStart::Initiator || am.transcript.cds_end_open {
+                return Err(refuse(Refusal::OpenCds));
+            }
+            let ends_at_a_stop = (end + 1 - start).is_multiple_of(3)
+                && [&b"TAA"[..], b"TAG", b"TGA"]
+                    .iter()
+                    .any(|stop| record.as_bytes()[end - 2..=end].eq_ignore_ascii_case(stop));
+            if !ends_at_a_stop {
+                return Err(refuse(Refusal::NoStopCodon));
+            }
+        }
+        self.check_transcript_stated_on(v, &am)?;
+        let line = Line {
+            am: &am,
+            layout: &layout,
+            record: &record,
+            cds,
+            genome: self
+                .refs
+                .reference(genome, IdentifierType::GenomicAccession),
+        };
+        let unstated = |unstated| match unstated {
+            Unstated::Refused(refusal) => refuse(refusal),
+            Unstated::Error(e) => e,
+        };
+        let change = if has_intronic_offset(pos) {
+            Self::change_off_the_record(&line, pos, edit, described)
+        } else {
+            Self::change_on_the_record(&line, pos, edit, described)
+        }
+        .map_err(unstated)?
+        .ok_or_else(|| unread("changes no base"))?;
+        Self::terms_of(&line, &change).map_err(unstated)
+    }
+
+    /// The change of a description written on the transcript record's own
+    /// bases.
+    fn change_on_the_record(
+        line: &Line,
+        pos: &BaseOffsetInterval,
+        edit: &NaEdit,
+        described: &dyn Fn() -> String,
+    ) -> Result<Option<Change>, Unstated> {
+        let (layout, record) = (line.layout, line.record.as_bytes());
+        let (start, end) = line.am.interval_to_n(pos)?;
+        let (start, end) = (i64::from(start.0), i64::from(end.0));
+        let (Some(x), Some(last)) = (layout.exon_of(start), layout.exon_of(end - 1)) else {
+            return Err(HgvsError::ValidationError(format!(
+                "{} has no bases at transcript indices {start}..{end}",
+                described()
+            ))
+            .into());
+        };
+        let exon = &layout.exons[x];
+        if x != last {
+            // A range from one exon into the next is the genomic range, with
+            // the introns between, and is not read on the record.
+            return Err(Refusal::AcrossExonBorder.into());
+        }
+        // A projection from the genome writes an insertion beside bases the
+        // genome lacks over the whole run of them.
+        if matches!(edit, NaEdit::Ins { .. }) && end - start != 2 && exon.gapped {
+            return Err(Refusal::AlignmentGap.into());
+        }
+        let (offset, removed, added) = differing(
+            edit,
+            (end - start) as usize,
+            |i| Ok(record[start as usize + i].to_ascii_uppercase()),
+            described,
+        )?;
+        Change::of(
+            line,
+            exon.along(start + offset as i64)?,
+            removed as i64,
+            added,
+        )
+    }
+
+    /// The change of a description written with an intronic offset at either
+    /// end, on the line's bases.
+    fn change_off_the_record(
+        line: &Line,
+        pos: &BaseOffsetInterval,
+        edit: &NaEdit,
+        described: &dyn Fn() -> String,
+    ) -> Result<Option<Change>, Unstated> {
+        let along = |p: &BaseOffsetPosition| -> Result<i64, Unstated> {
+            let (lo, hi) = line.am.position_footprint(p)?.range;
+            if lo == hi {
+                return Err(Refusal::AlignmentGap.into());
+            }
+            Ok(line.layout.along(lo))
+        };
+        let first = along(&pos.start)?;
+        let last = pos.end.as_ref().map(along).transpose()?.unwrap_or(first);
+        if last < first {
+            return Err(HgvsError::ValidationError(format!(
+                "{} runs backwards on the genome",
+                described()
+            ))
+            .into());
+        }
+        let (offset, removed, added) = differing(
+            edit,
+            (last - first + 1) as usize,
+            |i| line.held(first + i as i64),
+            described,
+        )?;
+        Change::of(line, first + offset as i64, removed as i64, added)
+    }
+
+    /// The terms of `change`, by the zone it lies in.
+    fn terms_of(line: &Line, change: &Change) -> Result<BTreeSet<ConsequenceTerm>, Unstated> {
+        use ConsequenceTerm::*;
+        let layout = line.layout;
+        let extents = change.extents();
+        let zones: Vec<Option<Zone>> = extents.iter().map(|e| layout.zone(*e)).collect();
+        let zone = match zones.first() {
+            Some(Some(zone)) if zones.iter().all(|other| *other == Some(*zone)) => *zone,
+            // It covers an exon border, or can be written on either side.
+            _ => return Err(Refusal::AcrossExonBorder.into()),
+        };
+        let exons = layout.exons.len();
+        let within_the_flank = |distance: i64| distance <= FLANK;
+        match zone {
+            Zone::Exon(x) => Self::terms_in_exon(line, x, change),
+            // In a flank, a run is as far from the transcript as its nearest
+            // base, and an insertion as the base on its far side.
+            Zone::Between(0) => {
+                let start = layout.exons[0].along.0;
+                let near = |e: Extent| match e {
+                    Extent::Bases(_, hi) | Extent::Junction(hi) => within_the_flank(start - hi),
+                };
+                Self::flank_term(change, near, UpstreamGeneVariant)
+            }
+            Zone::Between(before) if before == exons => {
+                let end = layout.exons[exons - 1].along.1;
+                let near = |e: Extent| match e {
+                    Extent::Bases(lo, _) => within_the_flank(lo - end),
+                    Extent::Junction(after) => within_the_flank(after + 1 - end),
+                };
+                Self::flank_term(change, near, DownstreamGeneVariant)
+            }
+            Zone::Between(before) => {
+                let (first, last) = (
+                    layout.exons[before - 1].along.1 + 1,
+                    layout.exons[before].along.0 - 1,
+                );
+                if last - first < SHORT_INTRON {
+                    return Err(Refusal::ShortIntron.into());
+                }
+                let mut terms = if change.shifts() {
+                    the_same_at_each(extents, |e| intron_terms(&[e], first, last))?
+                } else {
+                    intron_terms(extents, first, last)
+                };
+                if line.cds.is_none() {
+                    terms.insert(NonCodingTranscriptVariant);
+                }
+                Ok(terms)
+            }
+        }
+    }
+
+    /// `term` for a change in a flank that is `near` enough to the
+    /// transcript at every position it could be written at.
+    fn flank_term(
+        change: &Change,
+        near: impl Fn(Extent) -> bool,
+        term: ConsequenceTerm,
+    ) -> Result<BTreeSet<ConsequenceTerm>, Unstated> {
+        let is_near = if change.shifts() {
+            the_same_at_each(change.extents(), near)?
+        } else {
+            change.extents().iter().any(|e| near(*e))
+        };
+        if is_near {
+            Ok(BTreeSet::from([term]))
+        } else {
+            Err(Refusal::BeyondFlank.into())
+        }
+    }
+
+    /// The terms of a change inside exon `x`: read, for an insertion or
+    /// deletion in a repeat, at the 3'-most position it could be written at.
+    fn terms_in_exon(
+        line: &Line,
+        x: usize,
+        change: &Change,
+    ) -> Result<BTreeSet<ConsequenceTerm>, Unstated> {
+        use ConsequenceTerm::*;
+        let layout = line.layout;
+        let exon = &layout.exons[x];
+        let (exon_first, exon_last) = (exon.indices.0, exon.indices.1 - 1);
+        let everywhere = change
+            .extents()
+            .iter()
+            .map(|extent| {
+                Ok(match extent {
+                    Extent::Bases(lo, hi) => Extent::Bases(exon.index(*lo)?, exon.index(*hi)?),
+                    Extent::Junction(after) => Extent::Junction(exon.index(*after)?),
+                })
+            })
+            .collect::<Result<Vec<_>, Refusal>>()?;
+        // An insertion or deletion in a repeat is read at its 3'-most
+        // position.
+        let on_record = match change.shifts() {
+            true => &everywhere[everywhere.len() - 1..],
+            false => &everywhere[..],
+        };
+        if change.removes() && on_record == [Extent::Bases(exon_first, exon_last)] {
+            return Err(Refusal::AcrossExonBorder.into());
+        }
+
+        let mut terms = BTreeSet::new();
+        // Whether an extent lies in the three bases at the start, or at the
+        // end, of the exon `first..=last`, where an intron is beside them.
+        let at_the_start = |extents: &[Extent], first: i64| {
+            x > 0 && extents.iter().any(|e| e.within(first, first + 2))
+        };
+        let at_the_end = |extents: &[Extent], last: i64| {
+            x + 1 < layout.exons.len() && extents.iter().any(|e| e.within(last - 2, last))
+        };
+        let (starts, ends) = (
+            at_the_start(on_record, exon_first),
+            at_the_end(on_record, exon_last),
+        );
+        if (starts && layout.intron_before(x) <= SHORT_INTRON)
+            || (ends && layout.intron_before(x + 1) <= SHORT_INTRON)
+        {
+            return Err(Refusal::ShortIntron.into());
+        }
+        if starts || ends {
+            terms.insert(SpliceRegionVariant);
+        }
+        let Some((cds_start, cds_end)) = line.cds else {
+            terms.insert(NonCodingTranscriptExonVariant);
+            return Ok(terms);
+        };
+        let record = line.record;
+
+        // The change as one edit of the record: the bases from the first
+        // that differs to the last, and what stands in their place.
+        let (from, to) = (
+            on_record[0].ends().0 as usize,
+            on_record[on_record.len() - 1].ends().1 as usize,
+        );
+        let edit = match change {
+            Change::Rewritten { written: added, .. } | Change::Replaced { added, .. } => {
+                ResolvedEdit {
+                    start: from,
+                    end: to + 1,
+                    ref_: record[from..=to].to_string(),
+                    alt: String::from_utf8_lossy(added).into_owned(),
+                }
+            }
+            Change::Removed(_) => ResolvedEdit {
+                start: from,
+                end: to + 1,
+                ref_: record[from..=to].to_string(),
+                alt: String::new(),
+            },
+            Change::Added { added, .. } => ResolvedEdit {
+                start: to,
+                end: to,
+                ref_: String::new(),
+                alt: String::from_utf8_lossy(added).into_owned(),
+            },
+        };
+        // At the start codon and the stop codon a change is read by its
+        // codons only when it is one base written as another. A change of
+        // the transcript's length is not read where a way of writing it
+        // touches the codon or abuts it, nor a change of more bases where one
+        // of them is the codon's.
+        let alters_length = !matches!(change, Change::Rewritten { .. });
+        let reaches_codon = |last: usize| {
+            let (first, last) = (last as i64 - 2, last as i64);
+            if alters_length {
+                everywhere.iter().any(|e| e.reaches(first, last))
+            } else {
+                from != to && on_record.iter().any(|e| e.within(first, last))
+            }
+        };
+        let (reaches_the_start_codon, reaches_the_stop_codon) =
+            (reaches_codon(cds_start + 2), reaches_codon(cds_end));
+        if to < cds_start && !reaches_the_start_codon {
+            terms.insert(FivePrimeUtrVariant);
+            return Ok(terms);
+        }
+        if from > cds_end && !reaches_the_stop_codon {
+            terms.insert(ThreePrimeUtrVariant);
+            return Ok(terms);
+        }
+        if from < cds_start || reaches_the_start_codon {
+            return Err(Refusal::AcrossStartCodon.into());
+        }
+        if reaches_the_stop_codon {
+            return Err(Refusal::AcrossStopCodon.into());
+        }
+        if to > cds_end {
+            terms.insert(ThreePrimeUtrVariant);
+        }
+        let reading = Reading::new(CodingChange {
+            coding: record[cds_start..].to_string(),
+            cds_len: cds_end + 1 - cds_start,
+            end_open: false,
+            edit: ResolvedEdit {
+                start: edit.start - cds_start,
+                end: edit.end - cds_start,
+                ref_: edit.ref_,
+                alt: edit.alt,
+            },
+            protein_ac: String::new(),
+            initiates: true,
+        })?;
+        if reading.reads_through_another_stop() {
+            return Err(Refusal::ReadThroughStop.into());
+        }
+        let differs_in_stop_codon = !alters_length
+            && on_record
+                .iter()
+                .any(|e| e.within(cds_end as i64 - 2, cds_end as i64));
+        terms.extend(protein_terms(&reading, differs_in_stop_codon)?);
+        Ok(terms)
+    }
+}
+
+/// Why a description's terms are not stated: a refusal of the change, or an
+/// error reading it.
+enum Unstated {
+    Refused(Refusal),
+    Error(HgvsError),
+}
+
+impl From<Refusal> for Unstated {
+    fn from(refusal: Refusal) -> Self {
+        Unstated::Refused(refusal)
+    }
+}
+
+impl From<HgvsError> for Unstated {
+    fn from(e: HgvsError) -> Self {
+        Unstated::Error(e)
+    }
+}

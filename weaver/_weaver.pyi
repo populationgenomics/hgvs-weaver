@@ -85,6 +85,48 @@ class CisMemberError(HGVSError):
     def source(self) -> HGVSError: ...
 
 @final
+class ConsequenceRefusal:
+    """
+    Why VariantMapper.consequence_terms states no terms for a change.
+
+    AcrossExonBorder: the change covers bases on both sides of an exon border, can be written on either side of
+    one, is an insertion at one, or removes every base of an exon; the transcript's first and last bases are
+    borders too. ShortIntron: it lies in an intron of thirteen bases or fewer, or in the three exon bases beside
+    one, which Ensembl does not read as an intron. PositionsDiffer: it lies in a repeat inside an intron or a
+    flank, and the positions it could equally be written at do not have the same terms. AcrossStartCodon: it adds
+    or removes bases and touches the start codon, or can be written so that it touches or abuts it; or it writes
+    more than one base as another, one of them in the start codon; or it changes bases on both sides of the coding
+    sequence's first base. AcrossStopCodon: it adds or removes bases and touches the stop codon, can be written so
+    that it touches or abuts it, or lies in the coding sequence and leaves every residue before the stop as it was;
+    or it writes more than one base as another, one of them in the stop codon. AlignmentGap: it lies in an exon
+    whose alignment to the genome has a gap, or is an insertion or deletion in an intron that reaches the border of
+    one. ReadThroughStop: it lies in a coding sequence that reads through a stop codon other than a selenocysteine
+    TGA. OpenCds: its transcript's coding sequence is open at an end, or is numbered from a codon at which
+    translation does not start; every change on such a transcript is refused. NoStopCodon: its transcript's coding
+    sequence is not declared to end at a stop codon; every change on such a transcript is refused.
+    MitochondrialTranscript: its transcript is placed on a sequence named as the human mitochondrial genome is,
+    whose genetic code the protein reading does not use. BeyondFlank: it lies more than 5,000 bases from the
+    transcript. CisAllele: the description is a cis allele, whose members are read one at a time.
+    """
+    def __hash__(self) -> int: ...
+    def __eq__(self, value: object, /) -> bool: ...
+    def __ne__(self, value: object, /) -> bool: ...
+    def __int__(self) -> int: ...
+    def __reduce__(self) -> tuple: ...
+    AcrossExonBorder: ClassVar[ConsequenceRefusal]
+    ShortIntron: ClassVar[ConsequenceRefusal]
+    PositionsDiffer: ClassVar[ConsequenceRefusal]
+    AcrossStartCodon: ClassVar[ConsequenceRefusal]
+    AcrossStopCodon: ClassVar[ConsequenceRefusal]
+    AlignmentGap: ClassVar[ConsequenceRefusal]
+    ReadThroughStop: ClassVar[ConsequenceRefusal]
+    OpenCds: ClassVar[ConsequenceRefusal]
+    NoStopCodon: ClassVar[ConsequenceRefusal]
+    MitochondrialTranscript: ClassVar[ConsequenceRefusal]
+    BeyondFlank: ClassVar[ConsequenceRefusal]
+    CisAllele: ClassVar[ConsequenceRefusal]
+
+@final
 class ConsistentVariant:
     """
     A description on an accession the store holds as one sequence, consistent with that
@@ -166,6 +208,19 @@ class MixedResidueCodesError(ParseError):
     def one_letter(self) -> list[tuple[str, int, int]]: ...
     @property
     def three_letter(self) -> list[tuple[str, int, int]]: ...
+
+@final
+class NoConsequenceTermsError(HGVSError):
+    """
+    A change on a transcript whose consequence terms are not stated.
+
+    refusal is why, for the change written description. No term is given in their place.
+    """
+    def __new__(cls, message: str, description: str, refusal: ConsequenceRefusal) -> NoConsequenceTermsError: ...
+    @property
+    def description(self) -> str: ...
+    @property
+    def refusal(self) -> ConsequenceRefusal: ...
 
 class NoProteinStatementError(HGVSError):
     """
@@ -617,6 +672,43 @@ class VariantMapper:
                 one counts its offset from a base that is not an exon border, or lies past the end of its
                 intron.
             HGVSError: If projection fails due to data retrieval or out-of-bounds coordinates.
+        """
+    def consequence_terms(self, var: Variant) -> list[str]:
+        """
+        States the consequence terms of a coding (c.) or non-coding (n.) description on its transcript.
+
+        The terms are the Sequence Ontology terms Ensembl's Variant Effect Predictor reports for a transcript,
+        spelled as Ensembl spells them and most severe first by its order: every term that holds, so a change
+        beside an exon border carries a splice term with its coding term. They are the terms of the change,
+        whichever way it is spelled: of the bases that differ once the bases a delins writes back are taken off,
+        and, for an insertion or deletion in a repeat, of the 3'-most position in its exon. What it does to the
+        protein is read from the edited transcript's codons, as c_to_p reads it. A change whose terms these do
+        not settle raises NoConsequenceTermsError; no term stands in for one that is not known. Outside an exon,
+        and where a change reaches an exon's border, the bases are read from the genome the transcript is placed on.
+
+        Args:
+            var: The coding or non-coding Variant.
+
+        Returns:
+            The terms, most severe first; never empty.
+
+        Raises:
+            ValueError: If var is neither a c. nor an n. description, nor a cis allele of them.
+            NoConsequenceTermsError: If the terms are not stated: its refusal says why.
+            UnsupportedOperationError: If var is not one change of written bases at an exact position: an
+                identity or a delins that writes every base back, an uncertain position, bases known only by
+                their count or written as N, a repeat, a copy number or a conversion. Also if the change
+                copies or turns more than 100,000 bases, or lies in a repeat longer than that.
+            UnplacedError: If the transcript is placed on no genome, whose exons are then not known.
+            ReferenceMismatchError: If a base var writes is not what its reference holds.
+            PositionOutsideSequenceError: If a position lies past the transcript's last base, or an intronic
+                one counts its offset from a base that is not an exon border, or lies past the end of its
+                intron.
+            ValidationError: If a position lies before the transcript's first base or past an end of the
+                genome, a range runs backwards, an insertion is not written between two neighbouring bases,
+                or the transcript model declares one end of a coding sequence or a coding sequence that does
+                not lie in its record.
+            DataProviderError: If the provider does not give the transcript or one of the sequences.
         """
     def protein_vrs(self, var_c: Variant, protein_ac: str | None = None) -> dict:
         """

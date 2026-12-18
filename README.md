@@ -8,9 +8,10 @@ Registered on PyPI as `hgvs-weaver`. Registered on Crates.io as `hgvs-weaver`.
 
 ## Overview
 
-`weaver` parses HGVS descriptions, projects them between coordinate systems, predicts protein consequences, normalises
-them, renders them as SPDI and GA4GH VRS, and decides whether two descriptions name the same change. The core is Rust;
-the Python package wraps it with typed exceptions and protocol-based data access, so it needs no database.
+`weaver` parses HGVS descriptions, projects them between coordinate systems, predicts protein consequences, states
+consequence terms, normalises them, renders them as SPDI and GA4GH VRS, and decides whether two descriptions name the
+same change. The core is Rust; the Python package wraps it with typed exceptions and protocol-based data access, so it
+needs no database.
 
 ### What it does
 
@@ -26,6 +27,13 @@ the Python package wraps it with typed exceptions and protocol-based data access
   changes written 3'-most, frameshifts with the distance to the new stop, stop losses as extensions, a stop formed
   inside inserted bases, selenocysteine `TGA` not read as a stop, the declared CDS end as the reference stop; a change
   to the start codon gives `p.(Met1?)`, a deleted CDS `p.0?`.
+- **Consequence terms** for a `c.` or `n.` description on its transcript, in the Sequence Ontology terms Ensembl VEP
+  reports and in its order of severity. They are read from the change, so every spelling of it has one answer: the
+  coding terms from the same codon reading as the protein consequence, the splice terms by Ensembl's windows, and the
+  UTR, intron, non-coding, upstream and downstream terms from where the changed bases lie. A change whose terms depend
+  on how the transcript is then spliced, a change of length at the start codon or the stop codon, and a change in an
+  exon aligned to the genome with a gap are refused with a typed reason, not given a fallback term.
+  [How they are read](docs/source/consequence_terms.md).
 - **Normalisation** by the 3' rule, cyclic over repeats, with insertions that repeat their neighbours written as
   duplications and a delins reduced to the edit it is first; on a transcript nothing moves across an exon junction; the
   bases an edit states are written bare; intronic edits and uncertain positions are left as written. **Written bases and
@@ -298,6 +306,37 @@ Transcripts absent from the RefSeq annotation (LRG, superseded versions): 1,126 
 | :------------------ | :-------------------: | :----------------------: |
 | **weaver Match**    |        97,724         |          1,044           |
 | **weaver Mismatch** |           2           |          1,230           |
+
+#### Consequence Terms against Ensembl VEP
+
+`weaver.cli.consequences` projects each description of the same sample to the genome, puts the genomic descriptions to
+Ensembl's public VEP server over its RefSeq transcripts, and compares the terms where Ensembl annotates the same
+transcript version. The server's answers are kept on disk as they came, each with the server, the release and the
+options it was asked of, so a rerun asks only what the directory does not answer, and `--kept` compares from the kept
+answers without asking anything. A directory holds the answers of one release, and the command refuses one whose answers
+were asked of another. The first run makes about 500 requests and takes about forty minutes.
+
+```sh
+uv run --group gate python -m weaver.cli.consequences \
+    --store data/gate/store --genome data/gate/genome \
+    --variants data/clinvar_variants_100k.tsv \
+    --oracle data/consequence-oracle --every-transcript
+```
+
+Against Ensembl release 116, on the description's own transcript:
+
+|                           | Substitutions | Insertions, deletions, duplications, delins |
+| :------------------------ | :------------ | :------------------------------------------ |
+| Compared                  | 92,625        | 5,799                                       |
+| Refused by weaver         | 253           | 62                                          |
+| The same set of terms     | 92,372 (100%) | 5,445 (94.91%)                              |
+| The same most severe term | 92,372 (100%) | 5,459 (95.15%)                              |
+
+Most of the refusals are changes in an exon aligned to the genome with a gap. Most of the differences are one recorded
+choice, a frameshift that makes a stop with the bases it changes being a `stop_gained` too. The comparison on every
+transcript Ensembl annotates, 1.2 million pairs that reach introns, UTRs and non-coding transcripts, and each kind of
+difference with its count are in
+[the design's appendix](docs/source/consequence_terms.md#appendix-agreement-with-ensembl-vep).
 
 ## Type stubs
 

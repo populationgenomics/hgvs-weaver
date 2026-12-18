@@ -408,23 +408,30 @@ impl TranscriptMapper {
     /// An anchor on an open CDS end is an error.
     pub fn c_to_n(&self, c_pos: TranscriptPos, anchor: Anchor) -> Result<TranscriptPos, HgvsError> {
         self.check_anchor(anchor)?;
-        match anchor {
-            Anchor::TranscriptStart => Ok(c_pos),
+        let index = match anchor {
+            Anchor::TranscriptStart => Some(c_pos.0),
             Anchor::CdsStart => {
                 let cds_start = self
                     .transcript
                     .cds_start_index
                     .ok_or_else(|| HgvsError::ValidationError("Missing CDS start".into()))?;
-                Ok(TranscriptPos(cds_start.0 + c_pos.0))
+                cds_start.0.checked_add(c_pos.0)
             }
             Anchor::CdsEnd => {
                 let cds_end = self
                     .transcript
                     .cds_end_index
                     .ok_or_else(|| HgvsError::ValidationError("Missing CDS end".into()))?;
-                Ok(TranscriptPos(cds_end.0 + 1 + c_pos.0))
+                (cds_end.0 + 1).checked_add(c_pos.0)
             }
-        }
+        };
+        index.map(TranscriptPos).ok_or_else(|| {
+            HgvsError::ValidationError(format!(
+                "{}: a position numbered {} is past the end of any sequence",
+                self.transcript.ac,
+                i64::from(c_pos.0) + 1
+            ))
+        })
     }
 
     /// The half-open 0-based genomic range a transcript index occupies on the
